@@ -220,8 +220,12 @@
     //
     // These entries name whole hosts, so they are ignored on a page-scoped
     // host: one old click on one bucket must not quiet every other bucket.
-    const sameHost = (d) =>
-      !!d && !String(d).includes("://") && (hostname === d || hostname.endsWith("." + d));
+    // "evil.com." is evil.com, on both sides of the comparison.
+    const bareHost = hostname.replace(/\.$/, "");
+    const sameHost = (d) => {
+      const e = String(d || "").toLowerCase().replace(/\.$/, "");
+      return !!e && !e.includes("://") && (bareHost === e || bareHost.endsWith("." + e));
+    };
     const ua = stored.guardianUserAllowlist || [];
     if (!pageScoped && ua.some(sameHost)) {
       dismissLevel = 2;
@@ -232,10 +236,11 @@
     // A page-scoped homepage has no page key, so nothing there is remembered.
     const counts = stored.guardianDismissals || {};
     if (pageScoped) {
-      for (const k of pageKeys) {
-        if (Object.prototype.hasOwnProperty.call(counts, k)) {
-          dismissLevel = Math.max(dismissLevel, counts[k] || 0);
-        }
+      // Every stored form of this page, in today's spelling (an entry written
+      // by an earlier version may carry a trailing dot or a share tag).
+      for (const k of Object.keys(counts)) {
+        const nk = String(k).includes("://") ? guardianPageKey(k) || "" : "";
+        if (nk && pageKeys.includes(nk)) dismissLevel = Math.max(dismissLevel, counts[k] || 0);
       }
     } else {
       for (const h of Object.keys(counts)) {
@@ -243,7 +248,7 @@
       }
     }
     const opt = stored.guardianAdOptOut || [];
-    adOptedOut = opt.some((d) => hostname === d || hostname.endsWith("." + d));
+    adOptedOut = opt.some(sameHost);
     if (stored.guardianAdShield === false) adShieldOn = false;
     tipSeen = stored.guardianTipSeen || {};
   } catch (e) {
@@ -519,7 +524,7 @@
           label: hostname || "local file",
           reason,
           credential: hasEscalationCredential(),
-          conclusive: !!(opts && opts.listed) || guardianConclusive()
+          conclusive: guardianConclusive()
         });
       }
       return;
@@ -555,9 +560,12 @@
       // warning to the whole tab.
       credential: hasEscalationCredential(),
       // Whether "This is not a scam" in the popup could change this warning:
-      // not for a listed page, and not for a page asking for a password,
-      // which are never softened (guardianConclusive).
-      conclusive: !!(opts && opts.listed) || guardianConclusive()
+      // the same rule showOverlay softens by. A page asking for a password is
+      // never softened (guardianConclusive); a listed page can be, since
+      // feeds have false positives too and a warning nobody can answer
+      // teaches people to remove the extension. The worker asks again when
+      // the popup opens, since a password box can appear later.
+      conclusive: guardianConclusive()
     });
   }
 
@@ -582,7 +590,30 @@
     // outlive the first, and the review asked that the second leave it alone
     // too, since a lasting "this is fine" is said in the popup.
     if (msg && msg.type === "guardianStillHere") {
-      sendResponse({ flagged, href: location.href });
+      sendResponse({ flagged, href: location.href, conclusive: guardianConclusive() });
+      return;
+    }
+    // The person chose "This website is not a scam" in the popup for this
+    // page. The full warning in front of them becomes the small reminder now,
+    // as the popup said it would, instead of on the next visit. Not on a page
+    // asking for a password, which is never softened.
+    if (msg && msg.type === "guardianSoftened") {
+      if (flagged && !guardianConclusive()) {
+        if (bannerEl) {
+          bannerEl.__guardianDismissed = true; // so the restore watcher leaves it
+          if (isShowing(bannerEl)) {
+            guardianOwnMutation = true;
+            bannerEl.remove();
+            guardianOwnMutation = false;
+          }
+          if (bannerEl.__guardianRelease) bannerEl.__guardianRelease();
+        }
+        flagged = false;
+        softenedAlready = true;
+        dismissLevel = Math.max(dismissLevel, 1);
+        removeCaution();
+        showCaution("caution_dismissed", true);
+      }
       return;
     }
     if (trusted) {

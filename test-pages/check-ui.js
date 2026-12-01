@@ -52,6 +52,12 @@ if ((js.match(/silenceBtn\.hidden = false/g) || []).length !== 3) {
   if (!body.includes("silenceBtn.hidden = false")) bad("the not-a-scam offer is not where the button is revealed");
 }
 
+// The download cover names the site its undo would stop covering buttons on,
+// which only works if the page scanner passes the site along.
+if (!/guardianBuildAdCover\(destHost, kind, \(\) => undoNeutralization\(\), hostname\)/.test(read("content/page-scan.js"))) {
+  bad("page-scan no longer passes the site to the download cover's undo");
+}
+
 for (const [name, frag] of [
   ["state helper", "async function guardianSiteState"],
   ["state comes from the worker", 'type: "siteState"'],

@@ -44,38 +44,68 @@ function guardianPageKey(href) {
   return u.protocol + "//" + host + (u.port ? ":" + u.port : "") + path + u.search;
 }
 
-// The page key without its query, when the path alone already names the page:
-// two or more path segments (docs.google.com/forms/d/e/ID/viewform,
-// sites.google.com/view/name, storage.googleapis.com/bucket/file). There, what
-// follows the "?" is extra: a share tag (?usp=sf_link), a pre-filled email
-// address, a signed-link token. With fewer segments the query may be what
-// names the page (drive.google.com/open?id=..., google.com/url?q=...,
-// mediafire.com/?k3j2h1x9q), so the full key is kept.
+// Query parameters that never say WHICH page an address is: share and campaign
+// tags added to links (Google adds ?usp=sf_link to every shared form link),
+// pre-filled answers on a Google Form, and the credentials of a signed storage
+// link. Kept deliberately short. A parameter that might name the page stays:
+// on forms.office.com/Pages/ResponsePage.aspx?id=... or google.com/url?q=...
+// the query is the only thing that does, and dropping it turned one reported
+// Microsoft Form into a report of every Microsoft Form.
+const GUARDIAN_NOISE_PARAMS =
+  /^(usp|utm_[a-z0-9_]*|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|igshid|_ga|entry\.[a-z0-9_.]+|x-goog-[a-z0-9-]+|x-amz-[a-z0-9-]+)$/i;
+
+// The page key without those parameters, and without any parameter whose value
+// is an email address (never what names a page, and personal: a phishing link
+// often carries the victim's own, pre-filled). Everything else in the query
+// is kept, in its order. "" when nothing but the homepage would be left.
 //
 // The person's own decisions (reports, and "not a scam" from the popup) are
-// stored under this key. Kept whole, a report saved the victim's pre-filled
-// email address or a token on the computer, and the same page reached with any
-// other query - ?usp=sf_link, which Google adds to every shared form link - was
-// no longer covered by it.
+// stored under this key, so a victim's address or a signed-link token is not
+// kept on the computer, and the same page reached with a share tag added is
+// still the same page.
 function guardianPageKeyCore(href) {
   const key = guardianPageKey(href);
   const q = key.indexOf("?");
   if (q < 0) return key;
   const base = key.slice(0, q);
+  const decode = (x) => {
+    try {
+      return decodeURIComponent(x.replace(/\+/g, " "));
+    } catch (e) {
+      return x;
+    }
+  };
+  const kept = key
+    .slice(q + 1)
+    .split("&")
+    .filter((pair) => {
+      if (!pair) return false;
+      const eq = pair.indexOf("=");
+      const name = decode(eq < 0 ? pair : pair.slice(0, eq));
+      const value = decode(eq < 0 ? "" : pair.slice(eq + 1)).trim();
+      if (GUARDIAN_NOISE_PARAMS.test(name)) return false;
+      if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)) return false;
+      return true;
+    });
+  if (kept.length) return base + "?" + kept.join("&");
+  // Only noise after a bare homepage: that is the whole site, never a page.
   const path = base.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, "");
-  return path.split("/").filter(Boolean).length >= 2 ? base : key;
+  return path ? base : "";
 }
 
 // Every stored form that names this page: its full key, and its core key when
-// that differs. A stored entry covers this address if it equals either one.
-// So an entry without a query (a report, or a feed listing given without one)
-// also covers the same page reached with tracking or pre-filled parameters,
-// while an entry that does carry a query still matches only that exact query.
+// that differs. A stored entry covers this address if it equals either one,
+// so an entry stored without the noise above (a report, or a feed listing)
+// also covers the same page reached with a share tag, a pre-filled email or a
+// different signature added, and nothing else.
+// A homepage reached with only a share tag (google.com/?usp=x) is still the
+// homepage: no key at all.
 function guardianPageKeysFor(href) {
   const key = guardianPageKey(href);
   if (!key) return [];
   const core = guardianPageKeyCore(href);
-  return core && core !== key ? [key, core] : [key];
+  if (!core) return [];
+  return core !== key ? [key, core] : [key];
 }
 
 // Must a verdict about one page on this host stay about that one page? True for

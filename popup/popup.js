@@ -808,6 +808,11 @@ let guardianDecision = "silence";
 let guardianSiteKnown = false;
 let guardianNoPageHere = false;
 let guardianTabSoftenable = false;
+// The address this popup described. A decision is sent for it, not for
+// whatever the tab shows by the time the person presses Yes: a page can move
+// the tab on while the popup is open, and the decision used to land on the
+// new page under the old page's name.
+let guardianRenderedUrl = "";
 
 // On a website many people share, or a big trusted one, every decision in this
 // popup covers one page. The wording has to say so: "Guardian will not warn you
@@ -841,6 +846,14 @@ async function guardianSiteState(url) {
   }
 }
 
+function guardianRenderedProtocol() {
+  try {
+    return new URL(guardianRenderedUrl).protocol;
+  } catch (e) {
+    return "";
+  }
+}
+
 function guardianHideSilence() {
   silenceBtn.hidden = true;
   silenceConfirm.hidden = true;
@@ -853,6 +866,8 @@ function guardianHideSilence() {
 function guardianOfferNotScam() {
   if (!guardianSiteKnown || !guardianTabFlagged || !guardianTabSoftenable) return;
   if (siteState !== "none" || guardianNoPageHere || guardianFlagWithdrawn) return;
+  // A local file has no site to name, and the worker would refuse it.
+  if (!siteHost || !/^https?:$/.test(guardianRenderedProtocol())) return;
   if (!silenceConfirm.hidden) return; // the person is already answering it
   guardianDecision = "soften";
   silenceBtn.textContent = guardianT(guardianScopedKey("popup_notscam"));
@@ -903,6 +918,7 @@ async function renderQuiet() {
   const noPage = guardianNoPageToReport(url);
   guardianNoPageHere = noPage;
   guardianSiteKnown = true;
+  guardianRenderedUrl = url ? url.href : "";
 
   if (siteState === "reported") {
     quietNote.textContent = guardianT(
@@ -933,7 +949,9 @@ async function renderQuiet() {
     // longer honoured on a trusted or shared site: say so instead of acting
     // as if nothing had ever been reported.
     if (st.oldReport) {
-      quietNote.textContent = guardianT("popup_old_report", { host: siteHost });
+      quietNote.textContent =
+        guardianT("popup_old_report", { host: siteHost }) +
+        (noPage ? "" : " " + guardianT("popup_old_report_again"));
       quietNote.hidden = false;
     }
   }
@@ -992,13 +1010,19 @@ silenceYes.addEventListener("click", async () => {
   silenceNo.disabled = true;
   try {
     const tab = await currentTab();
+    // The page this popup named. If the tab has moved on since, nothing is
+    // decided: the person said yes about the page that was on screen then.
+    const now = guardianWithoutFragment((tab && tab.url) || "");
+    if (guardianRenderedUrl && now !== guardianWithoutFragment(guardianRenderedUrl)) {
+      throw new Error("the tab moved to another page");
+    }
     // The url, because on a trusted or shared host the decision is kept to
     // this one page; the tabId, so the worker clears this tab's red flag.
     guardianRequireOk(
       await chrome.runtime.sendMessage({
         type: soften ? "softenSite" : "silenceSite",
         hostname: host,
-        url: (tab && tab.url) || "",
+        url: guardianRenderedUrl || (tab && tab.url) || "",
         tabId: tab && tab.id
       })
     );

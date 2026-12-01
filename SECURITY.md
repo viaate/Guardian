@@ -62,9 +62,9 @@ worse off than one who does not have it.
   can see Guardian's warning and dispatch synthetic events at it. Until 1.2.0
   that was enough to dismiss a warning and record the dismissal with no real
   click (item 12 below). Every Guardian control now ignores events that are
-  not `isTrusted`, the worker checks which frame and which site a dismissal
-  came from, and the decisions that last (silencing a site, withdrawing a
-  report) can only be made in the popup, which no web page can reach.
+  not `isTrusted`, a dismissal on the page is only logged, and every decision
+  that lasts (softening or silencing a site, withdrawing a report) can only be
+  made in the popup, which no web page can reach.
 
 ## Permissions and why
 
@@ -252,8 +252,8 @@ defined in the context that calls it.
     example did not reproduce.) Telling narrative from a scam page needs
     third-person detection ("she called", "my mother"), and testimonial-style
     scam pages use exactly that voice, so the obvious fix would cost real
-    detection. Left as a known false positive; one dismissal softens it to
-    the calm strip on later visits.
+    detection. Left as a known false positive; "This website is not a scam"
+    in the popup softens it to the calm strip on later visits.
 
 12. **Dismissing from inside the page.** Until 1.2.0 a page's own script could
     click Guardian's dismiss button. The warning vanished before it was read,
@@ -263,10 +263,13 @@ defined in the context that calls it.
     scam, show me the page" on the warning only closes it: it logs the
     mistake and changes nothing lasting, neither how Guardian treats the site
     next time nor the red badge on the toolbar button. Any lasting change is
-    made in the popup, which names the site it affects, asks first, and
-    cannot be reached by a page: "This website is not a scam" (the calm strip
-    instead of the full warning from then on), "Stop the reminders" (silence),
-    and withdrawing a report. This is what the review asked for.
+    made in the popup, which names the site it affects and cannot be reached
+    by a page: "This website is not a scam" (the calm strip instead of the
+    full warning from then on) and "Stop the reminders" (silence), both of
+    which ask first, and "This is not a scam after all", which withdraws the
+    person's own report. The popup acts on the page it described: if the tab
+    has moved on by the time the person answers, nothing is decided. This is
+    what the review asked for.
 
     1.2.0 as first published still let the in-page button soften the next
     warning on that site. With the button-swap above, a page could get that
@@ -279,28 +282,42 @@ defined in the context that calls it.
 
     The price is a real one: someone who meets a false alarm sees the full
     warning again on every visit until they say otherwise in the popup. The
-    popup offers that choice right on the warned page.
+    popup offers that choice right on the warned page, including a page a
+    threat feed lists (feeds have false positives too), and saying yes turns
+    the warning on screen into the reminder at once. It is not offered on a
+    page asking for a password, which is never softened, nor for a warning
+    raised by a fake sign-in frame inside a page, which is not about the page.
 
     On a website many people share (a cloud-storage bucket, a paste site) or
     a big trusted one, "that one site" is one page: a decision, like a
     report, is stored under the page's address. Until the second review
     round it was stored under the hostname, so one "This is not a scam" on
     storage.googleapis.com quieted a listed phishing page in every other
-    bucket. Where the path alone names the page (two or more path segments),
-    what follows the "?" is left out of the stored address and ignored when
-    matching: a pre-filled email address or a signed-link token is not kept
-    on the computer, and the same page reached with ?usp=sf_link, which
-    Google adds to shared form links, is still the reported page. A feed
-    entry listed without a query covers the page the same way; one listed
-    with a query matches only that query. The trailing dot of a fully
-    qualified name (docs.google.com.) is the same site everywhere now; the
-    stored address used to keep it, so a report did not cover the dotted
-    spelling, and the dotted spelling was trusted and not scanned.
+    bucket. The stored address leaves out only query parameters that never
+    say which page it is: share and campaign tags (?usp=sf_link, which
+    Google adds to shared form links; utm_ and click identifiers), a Google
+    Form's pre-filled answers, a signed storage link's credentials, and any
+    value that is an email address. So a victim's pre-filled address or a
+    signature is not kept on the computer, and the same page reached with a
+    share tag is still the reported page. Everything else in the query
+    stays and must match: on forms.office.com/Pages/ResponsePage.aspx?id=...
+    the query is the only thing that names the form. (A first version of
+    this change dropped the query whenever the path had two segments, and a
+    report of one Microsoft Form warned on every one; it was caught before
+    release.) Feed entries on trusted sites are matched the same way. A
+    phisher who adds some other parameter of their own still gets past an
+    exact entry. The trailing dot of a fully qualified name (docs.google.com.)
+    is the same site for every report, feed entry and decision, including
+    ones stored with the dot by earlier versions; a report used to keep the
+    spelling it was made on, and the dotted spelling of a trusted site was
+    trusted and not scanned.
 
     Reports made by versions before 1.2.0 on a trusted or shared site were
     saved as the whole site's name. They are not honoured there (they would
     warn on every page of Google), and 1.2.0 ignored them without a word;
-    the popup now says so on that site and offers to report the page.
+    the popup now says so on that site and points to the Report button. A
+    softening that the in-page button wrote on a site the person had
+    reported is removed when Guardian is updated.
 
 13. **The URLhaus key ships inside the package.** Anyone who unzips Guardian
     can read it. It is free and read-only and abuse.ch can revoke it, but one

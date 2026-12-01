@@ -124,6 +124,9 @@ const dismissBtn = (frame) => {
     p = await openPopup(B, 5);
     check(t2.frames[0].banners().length === 0 && (await p.press()) === "ok",
       "another form on docs.google.com is left alone", "another Google Form was warned about");
+    check(p.els["answer"].textContent.includes("This covers only the page you are on now"),
+      "...and the green answer says it covers only this page (review, Appendix E item 1)",
+      "the green answer reads " + JSON.stringify(p.els["answer"].textContent));
 
     // The same form reached with Google's share tag, or with the trailing
     // dot of a fully qualified name, is the same reported form.
@@ -286,6 +289,78 @@ const dismissBtn = (frame) => {
       "the popup says what happened to it, and offers to report this page",
       "old report: " + t.frames[0].banners().length + " warnings, note " +
         JSON.stringify(note.hidden ? "(hidden)" : note.textContent));
+    check(note.textContent.includes("Report this page as a scam") && !/below/.test(note.textContent),
+      "...pointing to the Report button by its name, not by where it is",
+      "the note reads " + JSON.stringify(note.textContent));
+    await navigate(B, 24, [{ url: "https://docs.google.com/", text: "Docs home." }]);
+    const ph = await openPopup(B, 24);
+    check(!ph.els["quiet-note"].hidden && !ph.els["quiet-note"].textContent.includes("report it again") &&
+        ph.els["report-btn"].hidden,
+      "...and on the homepage, where nothing can be reported, it does not ask for a report",
+      "homepage note: " + JSON.stringify(ph.els["quiet-note"].textContent));
+  }
+
+  // --- 5c. "This website is not a scam" where it belongs -----------------------
+  console.log("\"This website is not a scam\" where it belongs");
+  {
+    // A page a feed lists, with no password box: feeds have false positives
+    // too, and the page honours a softening, so the popup offers it. Saying
+    // yes turns the full warning into the reminder at once.
+    const B = makeBrowser({ feedCache: { openphish: { hosts: ["listed-shop.top"], urls: [], pages: [], at: Date.now(), v: 2 } } });
+    const LISTED = "https://listed-shop.top/catalogue";
+    let t = await navigate(B, 25, [{ url: LISTED, text: "Garden tools and seeds." }]);
+    let p = await openPopup(B, 25);
+    check(t.frames[0].banners().length === 1 && !p.els["silence-btn"].hidden,
+      "a feed-listed page with no password box: the popup offers \"This website is not a scam\"",
+      "listed page: " + t.frames[0].banners().length + " warnings, offer " + !p.els["silence-btn"].hidden);
+    await p.els["silence-btn"].click();
+    await p.els["silence-yes"].click();
+    await settle(80);
+    check(t.frames[0].banners().length === 0 && t.frames[0].strips().length === 1 && !B.badge.get(25),
+      "...and once confirmed, the full warning becomes the small reminder straight away",
+      "after yes: " + t.frames[0].banners().length + " warnings, " + t.frames[0].strips().length + " strips");
+    t = await navigate(B, 25, [{ url: LISTED, text: "Garden tools and seeds." }]);
+    p = await openPopup(B, 25);
+    check(t.frames[0].banners().length === 0 && t.frames[0].strips().length === 1 &&
+        p.els["quiet-note"].textContent.includes("small reminder"),
+      "...and on the next visit too, with the popup saying so",
+      "next visit: " + t.frames[0].banners().length + " warnings, " + t.frames[0].strips().length + " strips");
+  }
+  {
+    // A password box that appears after the warning: never softened, so no offer.
+    const B = makeBrowser();
+    const t = await navigate(B, 26, [{ url: "https://scam-example.top/alert" }]);
+    t.frames[0].opts.password = true;
+    const p = await openPopup(B, 26);
+    check(t.frames[0].banners().length === 1 && p.els["silence-btn"].hidden,
+      "a warned page that now asks for a password: no \"not a scam\" offer",
+      "the popup offered to soften a page asking for a password");
+  }
+  {
+    // A local file: there is no site to name.
+    const B = makeBrowser();
+    const t = await navigate(B, 27, [{ url: "file:///C:/Users/test/alert.html" }]);
+    const p = await openPopup(B, 27);
+    check(t.frames[0].banners().length === 1 && p.els["silence-btn"].hidden,
+      "a warned local file: no \"not a scam\" offer",
+      "the popup offered to soften a local file");
+  }
+  {
+    // On a shared host the decision is stored without a signed link's
+    // credentials, and the page finds it again when it is reached with others.
+    const B = makeBrowser();
+    const GCS = "https://storage.googleapis.com/bucket-z/alert.html";
+    await navigate(B, 28, [{ url: GCS + "?X-Goog-Signature=first&X-Goog-Date=1" }]);
+    const p = await openPopup(B, 28);
+    await p.els["silence-btn"].click();
+    await p.els["silence-yes"].click();
+    await settle(80);
+    const t = await navigate(B, 28, [{ url: GCS + "?X-Goog-Signature=second&X-Goog-Date=2" }]);
+    check(JSON.stringify(B.store.guardianDismissals) === JSON.stringify({ [GCS]: 1 }) &&
+        t.frames[0].banners().length === 0 && t.frames[0].strips().length === 1,
+      "a shared-host page softened in the popup stays softened with a different signature",
+      "shared host: stored " + JSON.stringify(B.store.guardianDismissals) + ", " +
+        t.frames[0].banners().length + " warnings");
   }
 
   // --- 6. the on-device AI cannot take a caution away --------------------------

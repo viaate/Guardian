@@ -57,6 +57,37 @@ function bgPageKeysOn(host, url) {
   return url && guardianHostOf(url) === host ? guardianPageKeysFor(url) : [];
 }
 
+// "evil.com." is evil.com: the trailing dot of a fully qualified name. Every
+// address and hostname the worker matches or stores goes through these, so
+// one spelling never slips past an entry written in the other. It used to be
+// handled piecemeal: a report made on the dotted address stored the dot, and
+// once the matching side learned to drop it, that report stopped working.
+function bgBareHost(h) {
+  return String(h || "").toLowerCase().replace(/\.$/, "");
+}
+
+function bgBareUrl(href) {
+  try {
+    const u = new URL(href);
+    if (u.hostname.endsWith(".")) {
+      u.hostname = u.hostname.slice(0, -1);
+      return u.href;
+    }
+  } catch (e) {
+    // not an address: returned as it was
+  }
+  return String(href || "");
+}
+
+// A stored report or decision, in today's spelling: a page entry as its page
+// key (no trailing dot), a site entry as its bare hostname. Entries written by
+// earlier versions are read through this, so they keep working.
+function bgNormEntry(d) {
+  const e = String(d || "");
+  if (e.includes("://")) return guardianPageKey(e) || e;
+  return bgBareHost(e);
+}
+
 // ---------------------------------------------------------------------------
 // Blocklist tier. Content heuristics catch the loud scams; this catches the
 // quiet, professional-looking phishing pages that have already been reported
@@ -265,7 +296,7 @@ async function loadBlocklist() {
     }
     bgInstallBlocklist(union);
   }
-  if (!userBlocked) userBlocked = new Set(guardianUserBlocklist || []);
+  if (!userBlocked) userBlocked = new Set((guardianUserBlocklist || []).map(bgNormEntry));
 }
 
 // Is this page/link on the blocklist? Multi-tenant hosts match by full path;
@@ -283,16 +314,15 @@ async function loadBlocklist() {
 // ago is simply untrue.
 async function blockSource(href, hostname) {
   await loadBlocklist();
-  const host = (hostname || guardianHostOf(href)).toLowerCase();
+  // "evil.com." is evil.com, for every kind of entry below.
+  href = bgBareUrl(href);
+  const host = bgBareHost(hostname || guardianHostOf(href));
   if (!host) return "";
   // The page key only counts when it describes the host being asked about (a
   // local demo page may pass a different hostname than its own address).
   const pageKey = bgPageKeyOn(host, href);
   const pageKeys = bgPageKeysOn(host, href);
   const pageScoped = bgPageScopedHost(host);
-  // "evil.com." is evil.com. The trailing dot of a fully qualified name used
-  // to slip past every whole-site entry, from a feed or from the person.
-  const bare = host.replace(/\.$/, "");
 
   // The person's OWN report is checked first. Their explicit decision
   // outranks our defaults, and it is reversible from the popup. An exact page
@@ -303,7 +333,7 @@ async function blockSource(href, hostname) {
   if (pageKeys.some((k) => userBlocked.has(k))) return "you";
   if (!pageScoped) {
     const reportedHosts = [...userBlocked].filter((d) => !d.includes("://"));
-    if (guardianHostOnList(bare, reportedHosts)) return "you";
+    if (guardianHostOnList(host, reportedHosts)) return "you";
   }
 
   // A trusted host is only ever blocked page by page: an entry for this exact
@@ -320,7 +350,7 @@ async function blockSource(href, hostname) {
     const norm = guardianNormalizeUrl(href);
     return norm && norm !== bgOriginOf(href) && blockedUrls.has(norm) ? "feed" : "";
   }
-  return blockedHosts.has(bare) ? "feed" : "";
+  return blockedHosts.has(host) ? "feed" : "";
 }
 
 function bgOriginOf(href) {
@@ -346,6 +376,7 @@ function guardianHostOf(href) {
 // Record one feed URL as a blocked hostname, a blocked full path, or (on a
 // trusted host) one blocked page.
 function ingestFeedUrl(raw, hosts, urls, pages) {
+  raw = bgBareUrl(raw);
   let host;
   try {
     host = new URL(raw).hostname.toLowerCase();
@@ -358,8 +389,12 @@ function ingestFeedUrl(raw, hosts, urls, pages) {
   // phishing form is still caught and the platform's other pages are not.
   // A bare homepage gives an empty key and is dropped: it would be the whole
   // site again.
+  //
+  // Kept without the parameters that never name a page (see
+  // guardianPageKeyCore), so the listed form is still matched when it is
+  // reached with or without a share tag.
   if (bgIsAllowlisted(host)) {
-    const key = guardianPageKey(raw);
+    const key = guardianPageKeyCore(raw);
     if (key && pages) pages.push(key);
     return;
   }
@@ -622,11 +657,37 @@ chrome.runtime.onInstalled.addListener(() => {
   // is not worth an unhandled rejection in the worker log, and the purge is a
   // tidy-up that the next install can just as well do.
   purgeBadUserAllowlistEntries().catch(() => {});
+  bgDropSoftForReported().catch(() => {});
   chrome.alarms.create("guardian-refresh-blocklist", {
     periodInMinutes: FEED_REFRESH_MINUTES
   });
 });
 chrome.runtime.onStartup.addListener(refreshBlocklist);
+
+// Earlier versions let the button on the warning itself soften a site (level 1),
+// even on a site the person had reported, so the next visit showed
+// only the small reminder while the popup said "You reported this site". No
+// version writes that combination any more; this removes what an earlier one
+// left behind. Only level-1 entries that a report of the person's covers: a
+// silence (2) was chosen in the popup, and is left alone.
+async function bgDropSoftForReported() {
+  const s = await chrome.storage.local.get(["guardianDismissals", "guardianUserBlocklist"]);
+  const counts = s.guardianDismissals || {};
+  const reported = (s.guardianUserBlocklist || []).map(bgNormEntry);
+  let changed = false;
+  for (const k of Object.keys(counts)) {
+    if (counts[k] !== 1) continue;
+    const d = bgNormEntry(k);
+    const covered = reported.some((r) =>
+      r.includes("://") || d.includes("://") ? r === d : d === r || d.endsWith("." + r)
+    );
+    if (covered) {
+      delete counts[k];
+      changed = true;
+    }
+  }
+  if (changed) await chrome.storage.local.set({ guardianDismissals: counts });
+}
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "guardian-refresh-blocklist") refreshBlocklist();
 });
@@ -802,17 +863,20 @@ function guardianFromExtensionPage(sender) {
 //     before, and page-key entries are ignored.
 //
 // On a page-scoped host the entry written is the page's core key (see
-// guardianPageKeyCore: no pre-filled email or token kept), and an entry
-// applies if it is any stored form of this page (an older full key included).
+// guardianPageKeyCore: no share tag, pre-filled email or signature kept), and
+// an entry applies if it is any stored form of this page (an older full key
+// included). Host and address are taken without a trailing dot.
 function bgDismissalScope(host, url) {
+  host = bgBareHost(host);
+  url = bgBareUrl(url);
   const pageScoped = bgPageScopedHost(host);
   if (!pageScoped) return { host, pageScoped, key: host, keys: [] };
   const keys = bgPageKeysOn(host, url);
-  return { host, pageScoped, key: keys.length ? keys[keys.length - 1] : "", keys };
+  return { host, pageScoped, key: keys.length ? guardianPageKeyCore(url) : "", keys };
 }
 
 function bgDismissalApplies(stored, scope) {
-  const d = String(stored || "");
+  const d = bgNormEntry(stored);
   if (scope.pageScoped) return !!d && scope.keys.includes(d);
   if (!d || d.includes("://")) return false;
   return scope.host === d || scope.host.endsWith("." + d);
@@ -823,6 +887,7 @@ function bgDismissalApplies(stored, scope) {
 // is exactly what the line above refuses to honour.
 function bgLegacyTrustApplies(d, scope) {
   if (scope.pageScoped || !d || String(d).includes("://")) return false;
+  d = bgBareHost(d);
   return scope.host === d || scope.host.endsWith("." + d);
 }
 
@@ -925,7 +990,7 @@ async function adOptOut(hostname) {
 // The host a popup request is about: from the page address when there is one
 // (it is what the popup read off the tab), else the hostname given.
 function bgRequestHost(hostname, url) {
-  return guardianHostOf(url || "") || String(hostname || "").toLowerCase();
+  return bgBareHost(guardianHostOf(url || "") || hostname);
 }
 
 // Add a person-reported scam to their personal blocklist (and the live
@@ -985,15 +1050,17 @@ async function reportScam(hostname, url) {
 // so it is not touched: "googleapis.com" would also be a report about other
 // hosts that do not share the rule.
 async function withdrawReport(hostname, url) {
+  url = bgBareUrl(url);
   const host = bgRequestHost(hostname, url);
   if (!host) return;
   const pageKeys = bgPageKeysOn(host, url);
   const pageScoped = bgPageScopedHost(host);
-  const bare = host.replace(/\.$/, "");
-  const drop = (d) =>
-    d.includes("://")
+  const drop = (raw) => {
+    const d = bgNormEntry(raw);
+    return d.includes("://")
       ? pageKeys.includes(d)
-      : !pageScoped && (bare === d || bare.endsWith("." + d));
+      : !pageScoped && (host === d || host.endsWith("." + d));
+  };
   const store = await chrome.storage.local.get(["guardianUserBlocklist", "mistakes"]);
   const keep = (store.guardianUserBlocklist || []).filter((d) => !drop(d));
   const mistakes = store.mistakes || [];
@@ -1040,6 +1107,7 @@ async function clearDismissal(hostname, url) {
 // The popup used to work this out itself from raw storage, which meant two
 // copies of the matching rules that could (and did) drift apart.
 async function siteState(url) {
+  url = bgBareUrl(url);
   const host = guardianHostOf(url || "");
   if (!host) return { state: "none", scope: "site", host: "" };
   const dscope = bgDismissalScope(host, url);
@@ -1051,9 +1119,8 @@ async function siteState(url) {
     "guardianDismissals",
     "guardianUserAllowlist"
   ]);
-  const bare = host.replace(/\.$/, "");
-  const hit = (d) => bare === d || bare.endsWith("." + d);
-  const blocklist = store.guardianUserBlocklist || [];
+  const hit = (d) => host === d || host.endsWith("." + d);
+  const blocklist = (store.guardianUserBlocklist || []).map(bgNormEntry);
   const reported = blocklist.some((d) =>
     d.includes("://") ? pageKeys.includes(d) : !pageScoped && hit(d)
   );
@@ -1144,6 +1211,20 @@ function clearTabFlag(tabId) {
     // Back to the manifest's own name for the button.
     if (had) bgQuiet(() => chrome.action.setTitle({ tabId, title: chrome.runtime.getManifest().name }));
   }
+}
+
+// Take the red "!" off this tab after a decision in the popup, but only when
+// the flag is about the page that was decided on: the tab can move on while
+// the popup is open, and a decision about one page used to clear the mark of
+// whatever page the tab showed by then. Returns the flag it cleared, if any.
+async function bgClearFlagFor(tabId, url) {
+  if (!Number.isInteger(tabId)) return null;
+  const flag = await tabFlagFor(tabId);
+  if (!flag) return null;
+  const same = (a) => bgWithoutFragment(bgBareUrl(a));
+  if (flag.url && url && same(flag.url) !== same(url)) return null;
+  clearTabFlag(tabId);
+  return flag;
 }
 
 async function tabFlagFor(tabId) {
@@ -1504,10 +1585,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // warning about a page they no longer think is a scam.
   if (msg.type === "withdrawReport") {
     withdrawReport(msg.hostname, msg.url)
-      .then(() => {
-        if (Number.isInteger(msg.tabId)) clearTabFlag(msg.tabId);
-        sendResponse({ ok: true });
-      })
+      .then(() => bgClearFlagFor(msg.tabId, msg.url))
+      .then(() => sendResponse({ ok: true }))
       .catch(() => sendResponse({ ok: false }));
     return true; // async response
   }
@@ -1534,8 +1613,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // report: the person has now said twice that the page is fine.
   if (msg.type === "silenceSite") {
     silenceSite(msg.hostname, msg.url)
-      .then((r) => {
-        if (r && r.ok && Number.isInteger(msg.tabId)) clearTabFlag(msg.tabId);
+      .then(async (r) => {
+        if (r && r.ok) await bgClearFlagFor(msg.tabId, msg.url);
         sendResponse(r);
       })
       .catch(() => sendResponse({ ok: false }));
@@ -1545,13 +1624,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // "This is not a scam", confirmed in the popup: the small reminder instead
   // of the full warning on this site from now on, and the tab's red "!" goes,
   // as for a withdrawn report.
+  //
+  // The page itself is told too, so the full warning in front of the person
+  // turns into the small reminder now, not on the next visit: the popup said
+  // "a small reminder", and a full warning left on screen while the reopened
+  // popup described the site as softened contradicted it.
   if (msg.type === "softenSite") {
-    softenSite(msg.hostname, msg.url)
-      .then((r) => {
-        if (r && r.ok && Number.isInteger(msg.tabId)) clearTabFlag(msg.tabId);
-        sendResponse(r);
-      })
-      .catch(() => sendResponse({ ok: false }));
+    (async () => {
+      const r = await softenSite(msg.hostname, msg.url);
+      if (r && r.ok) {
+        const flag = await bgClearFlagFor(msg.tabId, msg.url);
+        if (flag) {
+          const opts = { frameId: Number.isInteger(flag.frameId) ? flag.frameId : 0 };
+          if (flag.documentId) opts.documentId = flag.documentId;
+          await Promise.resolve()
+            .then(() => chrome.tabs.sendMessage(msg.tabId, { type: "guardianSoftened" }, opts))
+            .catch(() => {});
+        }
+      }
+      sendResponse(r);
+    })().catch(() => sendResponse({ ok: false }));
     return true; // async response
   }
 
@@ -1564,21 +1656,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   // Has Guardian warned about this tab? Answered from the worker's own note,
   // which the page cannot remove the way it can remove the warning itself.
+  //
+  // "softenable" is checked again with the warned document itself: a password
+  // box that appeared after the warning makes the page one that is never
+  // softened, and the popup must not offer "This website is not a scam" there.
+  // No answer means no.
   if (msg.type === "tabStatus") {
-    tabFlagFor(msg.tabId)
-      .then((flag) =>
-        sendResponse(
-          flag
-            ? {
-                flagged: true,
-                reason: flag.reason || "",
-                url: flag.url || "",
-                softenable: flag.softenable === true
-              }
-            : { flagged: false, reason: "", url: "" }
-        )
-      )
-      .catch(() => sendResponse({ flagged: false, reason: "", url: "" }));
+    (async () => {
+      const flag = await tabFlagFor(msg.tabId);
+      if (!flag) return sendResponse({ flagged: false, reason: "", url: "" });
+      let softenable = flag.softenable === true;
+      if (softenable) {
+        const reply = await bgAskStillHere(
+          msg.tabId,
+          Number.isInteger(flag.frameId) ? flag.frameId : 0,
+          flag.documentId
+        );
+        softenable = !!(reply && reply.flagged === true && reply.conclusive === false);
+      }
+      sendResponse({ flagged: true, reason: flag.reason || "", url: flag.url || "", softenable });
+    })().catch(() => sendResponse({ flagged: false, reason: "", url: "" }));
     return true; // async response
   }
 

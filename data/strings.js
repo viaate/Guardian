@@ -211,7 +211,8 @@ const GUARDIAN_STRINGS = {
     popup_notscam_no: "No, keep warning me",
     popup_notscam_done: "Done. Guardian will show only a small reminder on {host}. You can undo this here.",
     popup_notscam_done_page: "Done. Guardian will show only a small reminder on this page of {host}. You can undo this here.",
-    popup_old_report: "An older version of Guardian saved your report of all of {host}. On big websites like this one, Guardian now warns about single pages only. If this page is a scam, report it again below.",
+    popup_old_report: "An older version of Guardian saved your report of all of {host}. On big websites like this one, Guardian now warns about single pages only, so that report no longer applies.",
+    popup_old_report_again: "If this page is a scam, report it again with \"Report this page as a scam\".",
     // On a website many people share (or a big trusted one), the popup's
     // decisions cover one page. Saying "{host}" there told the person a whole
     // shared website was now unwatched.
@@ -422,7 +423,8 @@ const GUARDIAN_STRINGS = {
     popup_notscam_no: "No, seguir advirtiéndome",
     popup_notscam_done: "Listo. Guardian mostrará solo un pequeño recordatorio en {host}. Puede deshacerlo aquí.",
     popup_notscam_done_page: "Listo. Guardian mostrará solo un pequeño recordatorio en esta página de {host}. Puede deshacerlo aquí.",
-    popup_old_report: "Una versión anterior de Guardian guardó su reporte de todo {host}. En sitios grandes como este, Guardian ahora solo advierte sobre páginas concretas. Si esta página es una estafa, repórtela de nuevo abajo.",
+    popup_old_report: "Una versión anterior de Guardian guardó su reporte de todo {host}. En sitios grandes como este, Guardian ahora solo advierte sobre páginas concretas, así que ese reporte ya no se aplica.",
+    popup_old_report_again: "Si esta página es una estafa, repórtela de nuevo con «Reportar esta página como estafa».",
     popup_silence_confirm_page: "Guardian dejará de advertirle en esta página de {host}, aunque parezca una estafa. ¿Está seguro?",
     popup_silence_done_page: "Listo. Guardian no le advertirá en esta página de {host}. Puede deshacerlo aquí.",
     popup_undo_done_page: "Gracias. Guardian dejará de avisarle sobre esta página de {host}.",
