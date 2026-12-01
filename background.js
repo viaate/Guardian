@@ -132,16 +132,29 @@ function bgFeedFresh(at, now) {
 // Legacy address keys are renamed (keeping whichever copy is newer), and any
 // key that is not a known feed is dropped, so nothing unknown - and nothing
 // with a key in its name - is ever unioned into the blocklist.
+// Feed caches written before 1.2.0 stored a listed link on a shared host with
+// its query cut off: "https://pastebin.com/raw.php?i=AbCd1234" was kept as
+// "https://pastebin.com/raw.php" and then matched every paste. A stored entry
+// cannot say whether a query was dropped, so an older cache loses its links on
+// shared hosts; the next successful refresh brings them back in exact form.
+// Hostnames and links on ordinary hosts are kept.
+const FEED_CACHE_VERSION = 2;
+
 function bgMigrateFeedCache(stored) {
   const out = {};
   for (const [k, v] of Object.entries(stored || {})) {
     const id = FEED_IDS.includes(k) ? k : LEGACY_FEED_KEYS[k];
     if (!id || !v || typeof v !== "object") continue;
+    let urls = Array.isArray(v.urls) ? v.urls : [];
+    if (v.v !== FEED_CACHE_VERSION) {
+      urls = urls.filter((u) => !guardianHostOnList(guardianHostOf(u), GUARDIAN_PATH_MATCH_HOSTS));
+    }
     const entry = {
       hosts: Array.isArray(v.hosts) ? v.hosts : [],
-      urls: Array.isArray(v.urls) ? v.urls : [],
+      urls,
       pages: Array.isArray(v.pages) ? v.pages : [],
-      at: typeof v.at === "number" ? v.at : 0
+      at: typeof v.at === "number" ? v.at : 0,
+      v: FEED_CACHE_VERSION
     };
     if (!out[id] || entry.at > out[id].at) out[id] = entry;
   }
@@ -515,7 +528,7 @@ async function refreshBlocklist() {
       const r = results[i];
       if (r.status === "fulfilled") {
         anyOk = true;
-        cache[feed.id] = { ...r.value, at: now };
+        cache[feed.id] = { ...r.value, at: now, v: FEED_CACHE_VERSION };
         status[feed.id] = {
           state: "ok",
           lastSuccess: now,

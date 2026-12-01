@@ -376,6 +376,46 @@ const openphishOk = (url) =>
     (await old.ctx.blockSource("https://www.mediafire.com/?any", "")) === ""
       ? ok("an old cached homepage entry flags nothing")
       : bad("an old cached homepage entry still blocks the homepage");
+
+    // The same old cache cut the query off a listed paste, so
+    // "https://pastebin.com/raw.php" stood for raw.php?i=AbCd1234 and matched
+    // every other paste until a refresh succeeded - for up to 14 days offline.
+    (await old.ctx.blockSource("https://pastebin.com/raw.php?i=Innocent99", "")) === ""
+      ? ok("an old cache's query-less shared-host link no longer flags other pastes")
+      : bad("an upgraded install still flags every raw.php paste from its old cache");
+
+    // Only links on shared hosts are dropped. Ordinary sites are stored and
+    // matched by hostname, and those survive the upgrade untouched.
+    const mixed = makeWorker({
+      seed: {
+        feedCache: {
+          openphish: {
+            hosts: ["phish-landing.example", "scam-shop.example"], pages: [], at: Date.now() - DAY,
+            urls: ["https://pastebin.com/raw.php"]
+          }
+        }
+      }
+    });
+    (await mixed.ctx.blockSource("https://scam-shop.example/checkout", "")) === "feed" &&
+    (await mixed.ctx.blockSource("https://phish-landing.example/", "")) === "feed"
+      ? ok("an old cache keeps every hostname it had")
+      : bad("the upgrade dropped hostnames it had no reason to drop");
+
+    // A cache already in the current format keeps a shared-host link: the new
+    // code only stores one without a query when the listed link had none.
+    const current = makeWorker({
+      seed: {
+        feedCache: {
+          openphish: {
+            hosts: [], pages: [], at: Date.now() - DAY, v: 2,
+            urls: ["https://pastebin.com/raw/AbCd1234"]
+          }
+        }
+      }
+    });
+    (await current.ctx.blockSource("https://pastebin.com/raw/AbCd1234", "")) === "feed"
+      ? ok("a current-format cache keeps its exact shared-host links")
+      : bad("a current-format cache lost an exact shared-host link");
   }
 
   console.log(fails === 0
