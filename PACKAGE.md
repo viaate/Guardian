@@ -1,6 +1,6 @@
 # What is in this package
 
-Guardian 1.1.2, 30 files.
+Guardian 1.2.0, 39 files.
 
 Unzip it, then load the folder through chrome://extensions with Developer
 mode turned on and "Load unpacked". Nothing needs building.
@@ -13,32 +13,31 @@ mode turned on and "Load unpacked". Nothing needs building.
     node test-pages/check-worker.js     service worker behaviour
     node test-pages/check-warnings.js   warning ladder and impersonation
     node test-pages/check-firstrun.js   a brand-new install, and hangs
+    node test-pages/check-feeds.js      scam-list downloads, errors and age
+    node test-pages/check-trust.js      who may change protection, trusted pages
+    node test-pages/check-page-trust.js a web page cannot dismiss or hide a warning
+    node test-pages/check-popup-verdicts.js  the popup's answers
+    node test-pages/check-email-corpus.js    scam emails caught, real ones left alone
+    node test-pages/check-e2e.js        the worker, the page and the popup together
 
 test-pages/neutralizer-selftest.html is the browser half: open it and the
 title should read PASS.
+
+## Scam lists
+
+The malware list (URLhaus) is NOT switched on in this package: it needs a
+free abuse.ch Auth-Key, and none was supplied when it was built. The
+phishing list works without one.
 
 ## Deliberately not included
 
 README.md and SETUP.md mention some of these. They are in the source
 repository, not in this package.
 
-- NOTES.md
-- TODO.md
-- demo/guardian-demo.html
-- practice/guardian-practice.html
-- practice/practice.css
-- practice/practice.html
-- practice/practice.js
-- practice/scenarios.js
-- test-pages/check-practice.js
-- test-pages/fake-bitb-login.html
-- test-pages/fake-brand-hostname-login.html
-- test-pages/fake-download-portal.html
-- test-pages/fake-google-login.html
-- test-pages/fake-package-phish.html
-- test-pages/fake-typosquat-login.html
-- test-pages/fake-virus-alert.html
-- test-pages/reported-scam-site.html
+- .gitattributes
+- .gitignore
+- PACKAGE.md
+- test-pages/zoom-warning.html
 - tools/build-practice.js
 - tools/package.js
 
