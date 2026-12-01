@@ -91,7 +91,36 @@ choose to report a page). Point-by-point:
 4. To test with the local demo pages: click "Details" on the Guardian
    extension and turn on "Allow access to file URLs"
 
+Loaded this way, straight from a copy of this repository, everything works
+except the URLhaus malware list: the phishing list, the page and email
+checks, the warnings and the toolbar badge. The malware list needs a free
+abuse.ch key, and no key is ever kept in this repository. The popup says so
+plainly: "The malware list needs to be set up."
+
+### Turning on the malware list
+
+1. Get a free Auth-Key from abuse.ch (auth.abuse.ch).
+2. Save it in this folder as `feed-key.txt`, with the key on the first line.
+   Git ignores this file. Never commit a key, and never paste one into an
+   issue or pull request.
+3. Run `node tools/package.js` (needs Node.js). It builds a copy of
+   Guardian in a `Guardian-v<version>` folder on your Desktop, with the key
+   written into that copy only, and checks the copy before saying
+   `PACKAGE VALID`.
+4. In chrome://extensions, remove the Guardian you loaded from this folder,
+   then use "Load unpacked" on the built folder instead.
+
+Anyone who has the built copy can read the key inside it, so share it only
+with people you trust. If a key ever leaks, make a new one at abuse.ch and
+build again.
+
 ## Demo script
+
+The scam imitation pages this script uses (`test-pages/fake-*.html` and
+`test-pages/reported-scam-site.html`) are kept off GitHub on purpose, so a
+copy of this repository does not have them. To try Guardian from GitHub, use
+the safe steps under "Try it" in SETUP.md instead: they use ordinary websites
+and show the remote-control question, a full warning, and undoing it.
 
 1. Open test-pages/fake-virus-alert.html in Chrome
    - A notification fires and a red banner appears at the top of the page
