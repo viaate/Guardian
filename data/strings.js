@@ -195,6 +195,18 @@ const GUARDIAN_STRINGS = {
     popup_silence_yes: "Yes, stop warning me here",
     popup_silence_no: "No, keep the reminders",
     popup_silence_done: "Done. Guardian will not warn you on {host}. You can undo this here.",
+    // On a website many people share (or a big trusted one), the popup's
+    // decisions cover one page. Saying "{host}" there told the person a whole
+    // shared website was now unwatched.
+    popup_silence_confirm_page: "Guardian will stop warning you on this page of {host}, even if it looks like a scam. Are you sure?",
+    popup_silence_done_page: "Done. Guardian will not warn you on this page of {host}. You can undo this here.",
+    popup_undo_done_page: "Thank you. Guardian will stop warning you about this page of {host}.",
+    popup_soft_here_page: "You told Guardian that this page of {host} is fine, so it shows a small reminder here instead of a full warning.",
+    popup_quiet_here_page: "You told Guardian that this page of {host} is fine, so it is not warning you here.",
+    popup_quiet_undone_page: "Done. Guardian will check this page of {host} normally again.",
+    // Report pressed on the home page of a website that is reported one page
+    // at a time.
+    popup_report_homepage: "Open the exact page you are worried about, then press Report. On {host}, Guardian reports single pages, not the home page.",
     // Email scam patterns added in 1.2.0.
     reason_advanceFee: "This asks you to pay a fee before you can get money or a prize. Real winnings and inheritances never work like that.",
     reason_secrecy: "This asks you to keep it secret from your family. Scammers do that so no one can warn you.",
@@ -371,6 +383,13 @@ const GUARDIAN_STRINGS = {
     popup_silence_yes: "Sí, dejar de advertirme aquí",
     popup_silence_no: "No, mantener los recordatorios",
     popup_silence_done: "Listo. Guardian no le advertirá en {host}. Puede deshacerlo aquí.",
+    popup_silence_confirm_page: "Guardian dejará de advertirle en esta página de {host}, aunque parezca una estafa. ¿Está seguro?",
+    popup_silence_done_page: "Listo. Guardian no le advertirá en esta página de {host}. Puede deshacerlo aquí.",
+    popup_undo_done_page: "Gracias. Guardian dejará de avisarle sobre esta página de {host}.",
+    popup_soft_here_page: "Usted le dijo a Guardian que esta página de {host} está bien, así que aquí muestra un pequeño recordatorio en vez de una advertencia completa.",
+    popup_quiet_here_page: "Usted le dijo a Guardian que esta página de {host} está bien, así que no le avisa aquí.",
+    popup_quiet_undone_page: "Listo. Guardian volverá a revisar esta página de {host} normalmente.",
+    popup_report_homepage: "Abra la página exacta que le preocupa y luego presione Reportar. En {host}, Guardian reporta páginas individuales, no la página principal.",
     reason_advanceFee: "Le piden pagar una tarifa antes de recibir dinero o un premio. Los premios y las herencias reales nunca funcionan así.",
     reason_secrecy: "Le piden que no le cuente a su familia. Los estafadores hacen eso para que nadie pueda advertirle.",
     reason_familyEmergency: "Dice que un familiar está en problemas y necesita dinero rápido. Antes de hacer nada, llámelo a él o a otro familiar a un número que usted ya conozca.",

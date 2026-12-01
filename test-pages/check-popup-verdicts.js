@@ -923,6 +923,79 @@ const DAY = 24 * HOUR;
       "#report-done is " + tag);
   }
 
+  // --- one page, said as one page ------------------------------------------
+  // On a shared or trusted site the worker keeps every decision to the one page
+  // in front of the person. The popup used to describe it as the whole site:
+  // "Guardian will not warn you on pastebin.com", when every other paste on
+  // pastebin.com is still checked.
+  console.log("one-page wording");
+  {
+    const PASTE = "https://pastebin.com/raw/AbCd1234", PH = "pastebin.com";
+    for (const [state, key] of [["soft", "popup_soft_here_page"], ["quiet", "popup_quiet_here_page"]]) {
+      const p = await openPopup({ url: PASTE, worker: { siteState: () => ({ state, scope: "page", host: PH }) } });
+      expect(p.els["quiet-note"].textContent === T(key, { host: PH }),
+        state + " on one page of a shared site says 'this page of'",
+        state + " on one page says: " + p.els["quiet-note"].textContent);
+    }
+    let state = "soft";
+    const p = await openPopup({
+      url: PASTE,
+      worker: {
+        siteState: () => ({ state, scope: "page", host: PH }),
+        silenceSite: () => { state = "quiet"; return { ok: true, scope: "page" }; }
+      }
+    });
+    await p.els["silence-btn"].click();
+    expect(p.els["silence-confirm-text"].textContent === T("popup_silence_confirm_page", { host: PH }),
+      "the confirmation asks about this page, not the whole site",
+      "the confirmation says: " + p.els["silence-confirm-text"].textContent);
+    await p.els["silence-yes"].click();
+    await p.settle();
+    expect(p.els["report-done"].textContent === T("popup_silence_done_page", { host: PH }),
+      "...and the result names this page", "after silencing: " + p.els["report-done"].textContent);
+    for (const [st, handler, key] of [
+      ["quiet", "clearDismissals", "popup_quiet_undone_page"],
+      ["reported", "withdrawReport", "popup_undo_done_page"]
+    ]) {
+      const q = await openPopup({
+        url: PASTE,
+        worker: { siteState: () => ({ state: st, scope: "page", host: PH }), [handler]: () => ({ ok: true }) }
+      });
+      await q.els["report-btn"].click();
+      await q.settle();
+      expect(q.els["report-done"].textContent === T(key, { host: PH }),
+        handler + " on one page says it was this page",
+        handler + " on one page says: " + q.els["report-done"].textContent);
+    }
+  }
+
+  // --- Report pressed before the site state arrives ---------------------------
+  // While the worker wakes, the button is briefly on screen even where nothing
+  // can be reported. Pressing it used to hide it with no word and drop the focus
+  // to nothing; on Gmail the hint then appeared twice.
+  console.log("a press before the site state arrives");
+  for (const [url, name, key] of [
+    ["https://www.google.com/", "a trusted homepage", "popup_report_homepage"],
+    ["https://pastebin.com/", "a shared homepage", "popup_report_homepage"],
+    ["https://mail.google.com/mail/u/0/#inbox/FMfcgScam", "Gmail", "popup_report_gmail"]
+  ]) {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const host = new URL(url).hostname;
+    const p = await openPopup({ url, worker: { siteState: () => held } });
+    await p.els["report-btn"].click();
+    await p.settle();
+    const want = T(key, { host });
+    expect(!p.els["report-done"].hidden && p.els["report-done"].textContent === want &&
+           p.focused() === p.els["report-done"] && !p.sent.some((m) => m.type === "reportScam"),
+      name + ": says what happened, takes the focus, and reports nothing",
+      name + ": shown \"" + p.els["report-done"].textContent + "\", focus on " + (p.focused() && p.focused().id));
+    release({ state: "none", scope: "page", host });
+    await p.settle();
+    const shown = [p.els["quiet-note"], p.els["report-done"]].filter((e) => !e.hidden && e.textContent === want).length;
+    expect(shown === 1, name + ": the message is shown once", name + ": the message is shown " + shown + " times");
+  }
+
   console.log(fails === 0
     ? "PASS - the popup answers truthfully, and every control does what it says"
     : "FAIL (" + fails + ")");

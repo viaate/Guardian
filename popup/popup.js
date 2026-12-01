@@ -596,7 +596,7 @@ async function guardianDoReportAction() {
     reportBtn.hidden = true;
     quietNote.hidden = true;
     guardianHideSilence();
-    reportDone.textContent = guardianT("popup_quiet_undone", { host });
+    reportDone.textContent = guardianT(guardianScopedKey("popup_quiet_undone"), { host });
     reportDone.hidden = false;
     guardianFocus(reportDone);
     return;
@@ -615,7 +615,7 @@ async function guardianDoReportAction() {
     guardianDropFlaggedAnswer();
     reportBtn.hidden = true;
     quietNote.hidden = true;
-    reportDone.textContent = guardianT("popup_undo_done", { host });
+    reportDone.textContent = guardianT(guardianScopedKey("popup_undo_done"), { host });
     reportDone.hidden = false;
     guardianFocus(reportDone);
     return;
@@ -626,11 +626,14 @@ async function guardianDoReportAction() {
   // the whole mailbox, and a Safe Browsing report would name Gmail itself.
   if (guardianNoPageToReport(url)) {
     reportBtn.hidden = true;
-    if (guardianIsGmail(host)) {
-      reportDone.textContent = guardianT("popup_report_gmail");
-      reportDone.hidden = false;
-      guardianFocus(reportDone);
-    }
+    // Always say what happened. The button the person pressed has just
+    // disappeared; with no message, and focus dropped to nothing, it looks
+    // as if the popup broke.
+    reportDone.textContent = guardianIsGmail(host)
+      ? guardianT("popup_report_gmail")
+      : guardianT("popup_report_homepage", { host });
+    reportDone.hidden = false;
+    guardianFocus(reportDone);
     return;
   }
 
@@ -780,6 +783,14 @@ const silenceYes = document.getElementById("silence-yes");
 const silenceNo = document.getElementById("silence-no");
 let siteState = "none";   // "reported" | "soft" | "quiet" | "none"
 let siteScope = "site";   // "page" | "site"
+
+// On a website many people share, or a big trusted one, every decision in this
+// popup covers one page. The wording has to say so: "Guardian will not warn you
+// on pastebin.com" told the person a whole shared site was now unwatched when
+// only the paste in front of them was.
+function guardianScopedKey(key) {
+  return siteScope === "page" ? key + "_page" : key;
+}
 let siteHost = "";
 
 // Ask the worker, which owns the rules for what counts as reported or quiet
@@ -837,7 +848,7 @@ async function renderQuiet() {
     reportBtn.textContent = guardianT("popup_report_undo");
   } else if (siteState === "soft" || siteState === "quiet") {
     quietNote.textContent = guardianT(
-      siteState === "soft" ? "popup_soft_here" : "popup_quiet_here",
+      guardianScopedKey(siteState === "soft" ? "popup_soft_here" : "popup_quiet_here"),
       { host: siteHost }
     );
     quietNote.hidden = false;
@@ -860,9 +871,11 @@ async function renderQuiet() {
   // Offering the button anyway would only lead to "That did not work".
   if (noPage) {
     reportBtn.hidden = true;
-    if (guardianIsGmail(siteHost)) {
-      // Gmail has its own button for exactly this; point to it.
-      quietNote.textContent = guardianT("popup_report_gmail");
+    // Gmail has its own button for exactly this; point to it - once. A press
+    // that landed before this ran has already shown the same sentence below.
+    const gmailHint = guardianT("popup_report_gmail");
+    if (guardianIsGmail(siteHost) && !(!reportDone.hidden && reportDone.textContent === gmailHint)) {
+      quietNote.textContent = gmailHint;
       quietNote.hidden = false;
     }
   }
@@ -870,7 +883,7 @@ async function renderQuiet() {
 
 silenceBtn.addEventListener("click", () => {
   silenceBtn.hidden = true;
-  silenceText.textContent = guardianT("popup_silence_confirm", { host: siteHost });
+  silenceText.textContent = guardianT(guardianScopedKey("popup_silence_confirm"), { host: siteHost });
   silenceYes.disabled = false;
   silenceNo.disabled = false;
   silenceConfirm.hidden = false;
@@ -922,7 +935,7 @@ silenceYes.addEventListener("click", async () => {
   // stays hidden this once.
   await renderQuiet();
   quietNote.hidden = true;
-  reportDone.textContent = guardianT("popup_silence_done", { host });
+  reportDone.textContent = guardianT(guardianScopedKey("popup_silence_done"), { host });
   reportDone.hidden = false;
   // The message, not the undo button below it: a stray Enter must not undo
   // what the person just confirmed.
