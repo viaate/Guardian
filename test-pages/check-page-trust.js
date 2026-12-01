@@ -17,6 +17,16 @@
 // Docs, say) is never scored, but a page on it that the person reported is
 // still warned about.
 //
+// And the second review's page-side findings:
+//   - a dismissal on a shared host (storage.googleapis.com) quieted
+//     feed-listed phishing in every other bucket on it;
+//   - the worker's "is the warned page still here?" question, which keeps the
+//     red toolbar mark from being cleared by a sub-frame load;
+//   - a silent cross-site sub-frame told the popup the page was a scam;
+//   - dismissing a warning relayed from a sub-frame recorded the TOP site as
+//     fine;
+//   - an email carrying its own .guardian-banner stopped Gmail's warning.
+//
 // Everything runs the REAL content scripts, in manifest order, inside a stub
 // DOM that keeps parent links, so removal, isConnected and event propagation
 // (window capture first, then the button) behave the way they do in Chrome.
@@ -49,6 +59,7 @@ function classesOf(sel) {
 function world(opts) {
   opts = opts || {};
   const hostname = opts.hostname || "scam-example.top";
+  const href = opts.href || "https://" + hostname + "/forms/d/e/1FAIpQ/viewform";
   const sent = []; // every message a content script sent to the worker
   const onMessage = []; // chrome.runtime.onMessage listeners
   const winListeners = []; // window.addEventListener, with capture flag
@@ -77,6 +88,8 @@ function world(opts) {
       get textContent() { return e._text + e.children.map((c) => c.textContent).join(""); },
       set textContent(v) { e._text = String(v); e.children = []; },
       get innerText() { return e.textContent; },
+      get parentElement() { return e.parentNode; },
+      nodeType: 1,
       set innerText(v) { e.textContent = v; },
       get isConnected() {
         let n = e;
@@ -148,6 +161,23 @@ function world(opts) {
   root.appendChild(body);
   body._text = opts.text === undefined ? SCAM_TEXT : opts.text;
 
+  // Gmail: an opened message is a div.a3s holding the email's own HTML.
+  let mailBody = null;
+  if (opts.gmail) {
+    const thread = makeEl("div");
+    mailBody = makeEl("div");
+    mailBody.className = "a3s";
+    mailBody._text = opts.mail || "";
+    if (opts.mailDecoy) {
+      // Part of the EMAIL: the sender wrote this element into the message.
+      const fake = makeEl("div");
+      fake.className = "guardian-banner";
+      mailBody.appendChild(fake);
+    }
+    thread.appendChild(mailBody);
+    body.appendChild(thread);
+  }
+
   if (opts.plant) {
     // What a hostile page does BEFORE Guardian runs: an empty, invisible
     // element wearing the warning's class name.
@@ -161,7 +191,12 @@ function world(opts) {
     fullscreenElement: null, activeElement: null,
     createElement: makeEl,
     querySelector: (sel) => root.querySelector(sel),
-    querySelectorAll: (sel) => root.querySelectorAll(sel),
+    querySelectorAll: (sel) => {
+      // The one non-class selector the Gmail scanner sweeps with.
+      const m = /^div\.a3s:not\(\[([\w-]+)\]\)$/.exec(String(sel));
+      if (m) return root.querySelectorAll(".a3s").filter((el) => !(m[1] in el.attrs));
+      return root.querySelectorAll(sel);
+    },
     addEventListener() {}
   };
 
@@ -173,8 +208,10 @@ function world(opts) {
   const ctx = {
     console, URL, navigator: { language: "en" }, document: doc,
     location: {
-      protocol: "https:", hostname,
-      href: "https://" + hostname + "/forms/d/e/1FAIpQ/viewform", hash: "",
+      protocol: "https:", hostname, href, origin: "https://" + hostname, hash: "",
+      // A sub-frame knows the origins of the pages it sits in; a top frame
+      // has none.
+      ancestorOrigins: opts.ancestors || [],
       replace() {}
     },
     sessionStorage: { getItem: () => null, setItem() {} },
@@ -182,6 +219,7 @@ function world(opts) {
     // rescan or the 700 ms close fallback, and running them would only add
     // noise.
     setTimeout: () => ++tid, clearTimeout() {}, setInterval: () => ++tid, clearInterval() {},
+    requestAnimationFrame: (fn) => setImmediate(fn),
     getComputedStyle: () => ({ visibility: "visible", display: "block", opacity: "1" }),
     ResizeObserver: function () { this.observe = () => {}; },
     MutationObserver: MO,
@@ -201,7 +239,8 @@ function world(opts) {
     }
   };
   ctx.window = ctx;
-  ctx.top = ctx;
+  // A sub-frame's window.top is some other window.
+  ctx.top = opts.sub ? {} : ctx;
   ctx.self = ctx;
   ctx.addEventListener = (type, fn, cap) => winListeners.push({ type, fn, capture: !!cap });
   ctx.removeEventListener = (type, fn, cap) => {
@@ -210,7 +249,9 @@ function world(opts) {
   };
   vm.createContext(ctx);
 
-  for (const f of man.content_scripts[0].js) {
+  const bundle = man.content_scripts.find((c) =>
+    c.js.includes(opts.gmail ? "content/gmail-scan.js" : "content/page-scan.js")).js;
+  for (const f of bundle) {
     vm.runInContext(fs.readFileSync(f, "utf8"), ctx, { filename: f });
   }
 
@@ -260,7 +301,7 @@ function world(opts) {
   const banners = () =>
     root.querySelectorAll(".guardian-banner").filter((b) => b.attrs.role === "dialog");
 
-  return { ctx, sent, onMessage, winListeners, observed, root, body, makeEl, click, fireAt, banners };
+  return { ctx, sent, onMessage, winListeners, observed, root, body, mailBody, makeEl, click, fireAt, banners };
 }
 
 // The content script awaits a storage read, and the worker's replies and the
@@ -486,6 +527,209 @@ const types = (w) => w.sent.map((m) => m && m.type);
                            /flex-direction:\s*row/.test(r.body)),
       "the email banner's layout is left alone",
       "the email banner's rules were changed");
+  }
+
+  // --- 8. dismissals on a shared host name one page, never the host ---------
+  // storage.googleapis.com fronts thousands of unrelated buckets. The worker
+  // keeps reports and feed entries there to one page; dismissals used to be
+  // applied to the whole host, so one "This is not a scam" on bucket-a (honest,
+  // or collected by scam #1) quieted feed-listed phishing in every other
+  // bucket: no full warning, no scamDetected, so no red mark either.
+  {
+    const LOGIN = "https://storage.googleapis.com/other-bucket/login.html";
+    const shared = (stored) => world({
+      hostname: "storage.googleapis.com", href: LOGIN, text: "",
+      checkUrl: { blocked: true, source: "feed" }, stored
+    });
+    for (const [what, stored] of [
+      ["a whole-host dismissal", { guardianDismissals: { "storage.googleapis.com": 1 } }],
+      ["a silenced whole host", { guardianDismissals: { "storage.googleapis.com": 2 } }],
+      ["a dismissal of a parent domain", { guardianDismissals: { "googleapis.com": 1 } }],
+      ["a dismissal of another bucket's page",
+        { guardianDismissals: { "https://storage.googleapis.com/bucket-a/page.html": 1 } }],
+      ["a 1.0 personal-allowlist entry for the host",
+        { guardianUserAllowlist: ["storage.googleapis.com"] }]
+    ]) {
+      const w = shared(stored);
+      await settle();
+      check(w.banners().length === 1 && types(w).includes("scamDetected"),
+        "on a shared host, " + what + " does not quiet a feed-listed page in another bucket",
+        "on a shared host, " + what + " quieted a feed-listed page in another bucket (" +
+          w.banners().length + " banners, sent " + types(w).join(",") + ")");
+    }
+    // The dismissal of THIS exact page still counts (a trailing slash and the
+    // fragment aside): the ladder still works, page by page.
+    {
+      const w = world({
+        hostname: "storage.googleapis.com", href: LOGIN + "/#top", text: "",
+        checkUrl: { blocked: true, source: "feed" },
+        stored: { guardianDismissals: { [LOGIN]: 1 } }
+      });
+      await settle();
+      // A calm strip: the softened reminder, or the "might be a scam" strip
+      // this free-hosting address had already raised before the feed answer.
+      const strip = w.root.querySelector(".guardian-caution");
+      check(w.banners().length === 0 && strip && !types(w).includes("scamDetected"),
+        "on a shared host, a dismissal of this exact page still softens it",
+        "a dismissal of this exact page on a shared host was ignored (" +
+          w.banners().length + " banners, strip " + !!strip + ", sent " + types(w).join(",") + ")");
+    }
+    // A trusted host follows the same rule: an old whole-host dismissal of
+    // docs.google.com does not soften a listed Google Form.
+    {
+      const w = world({
+        hostname: "docs.google.com", checkUrl: { blocked: true, source: "feed" },
+        stored: { guardianDismissals: { "docs.google.com": 1 } }
+      });
+      await settle();
+      check(w.banners().length === 1,
+        "on a trusted host, a whole-host dismissal does not soften a listed page",
+        "a whole-host dismissal of docs.google.com softened a listed page");
+    }
+    // On an ordinary host, a page-shaped key means nothing: dismissals there
+    // are by host, as before.
+    {
+      const w = world({
+        stored: { guardianDismissals: { "https://scam-example.top/forms/d/e/1FAIpQ/viewform": 1 } }
+      });
+      await settle();
+      check(w.banners().length === 1,
+        "on an ordinary host, a page-shaped dismissal key is ignored",
+        "a page-shaped key softened an ordinary host");
+    }
+  }
+
+  // --- 9. the worker's "is the warned page still here?" ---------------------
+  // Asked on every address change and finished load while the tab has a red
+  // mark. The answer must come at once (no "return true"), from the top frame
+  // only, in every branch, and only a PERSON's dismissal makes it "no".
+  const stillHere = (w) => {
+    let reply;
+    let n = 0;
+    let keptOpen = false;
+    for (const fn of w.onMessage) {
+      if (fn({ type: "guardianStillHere" }, {}, (r) => { n++; reply = r; }) === true) keptOpen = true;
+    }
+    return { reply, n, keptOpen };
+  };
+  {
+    const w = world();
+    await settle();
+    let a = stillHere(w);
+    check(a.n === 1 && !a.keptOpen && a.reply.flagged === true &&
+        a.reply.href === w.ctx.location.href,
+      "a warned page answers the worker at once: flagged, at its own address",
+      "a warned page answered " + JSON.stringify(a));
+    // The page throws the warning away more times than it is put back.
+    for (let i = 0; i < 12; i++) {
+      const cur = w.banners()[0];
+      if (cur) cur.remove();
+      await settle();
+    }
+    a = stillHere(w);
+    check(w.banners().length === 0 && a.reply && a.reply.flagged === true,
+      "a page deleting its warning does not make it answer \"no longer flagged\"",
+      "a page that deleted its warning got the red mark cleared: " + JSON.stringify(a));
+  }
+  {
+    const w = world();
+    await settle();
+    w.click(w.banners()[0].querySelector(".guardian-btn-secondary"), true);
+    await settle();
+    const a = stillHere(w);
+    check(a.n === 1 && a.reply.flagged === false,
+      "once the PERSON dismisses the warning, it answers \"not flagged\"",
+      "a dismissed warning still answers " + JSON.stringify(a));
+  }
+  for (const [what, opts, want] of [
+    ["an ordinary page", { hostname: "news-example.test", text: "Tomatoes grow best in full sun." }, false],
+    ["a trusted page", { hostname: "docs.google.com" }, false],
+    ["a listed trusted page", { hostname: "docs.google.com", checkUrl: { blocked: true, source: "you" } }, true],
+    ["a remote-control tool site", { hostname: "anydesk.com", text: "" }, false]
+  ]) {
+    const w = world(opts);
+    await settle();
+    const a = stillHere(w);
+    check(a.n === 1 && !a.keptOpen && a.reply.flagged === want && a.reply.href === w.ctx.location.href,
+      what + " answers the worker at once: flagged " + want,
+      what + " answered " + JSON.stringify(a) + ", want flagged " + want);
+  }
+  {
+    const w = world({ hostname: "evil-login.top", sub: true, ancestors: ["https://news-example.test"] });
+    await settle();
+    const a = stillHere(w);
+    check(a.n === 0 && !a.keptOpen,
+      "a sub-frame never answers for the page",
+      "a sub-frame answered the worker's question: " + JSON.stringify(a));
+  }
+
+  // --- 10. a frame that may not warn never tells the popup "scam" -----------
+  // A cross-site widget frame with scareware wording and no login box draws
+  // nothing (it is an advert's words, not the page's). Its popup answer used
+  // to say isScam:true all the same, so the popup called the page a scam.
+  {
+    const collect = (w) => {
+      let reply = null;
+      for (const fn of w.onMessage) fn({ type: "guardianCollect" }, {}, (r) => { if (!reply) reply = r; });
+      return reply;
+    };
+    const sub = world({ hostname: "widget-cdn.example", sub: true, ancestors: ["https://www.youtube.com"] });
+    await settle();
+    const r = collect(sub);
+    check(sub.banners().length === 0 && !types(sub).includes("scamDetected"),
+      "control: a scareware sub-frame with no login box draws nothing",
+      "a scareware sub-frame warned on its own");
+    check(r && r.isScam === false,
+      "and it does not tell the popup the page is a scam",
+      "a silent sub-frame told the popup \"scam\": " + JSON.stringify(r && { isScam: r.isScam, score: r.score }));
+    const top = world();
+    await settle();
+    const rt = collect(top);
+    check(rt && rt.isScam === true,
+      "the same words in the top frame still answer \"scam\"",
+      "the top frame stopped reporting a scam to the popup");
+  }
+
+  // --- 11. a warning relayed from a sub-frame is not "this site is fine" ----
+  {
+    const w = world({ hostname: "news-example.test", text: "Tomatoes grow best in full sun." });
+    await settle();
+    check(w.banners().length === 0, "control: an ordinary page is not warned about",
+      "an ordinary page was warned about on its own");
+    for (const fn of w.onMessage) fn({ type: "guardianShowOverlay", reason: "fake login" }, {}, () => {});
+    await settle();
+    const b = w.banners()[0];
+    if (!b) {
+      bad("a relayed warning was not drawn in the top frame");
+    } else {
+      const before = w.sent.length;
+      w.click(b.querySelector(".guardian-btn-secondary"), true);
+      await settle();
+      const rm = w.sent.slice(before).filter((m) => m && m.type === "reportMistake");
+      check(rm.length === 1 && rm[0].remember === false && rm[0].hostname === "news-example.test" &&
+          rm[0].source === "website",
+        "dismissing a relayed warning records no dismissal, but still names the top site",
+        "dismissing a relayed warning sent " + JSON.stringify(rm));
+    }
+  }
+
+  // --- 12. an email cannot plant Gmail's warning ----------------------------
+  {
+    const MAIL =
+      "Congratulations, you won an international sweepstakes. To claim your prize, " +
+      "you must pay a processing fee before the winnings can be released.";
+    for (const decoy of [false, true]) {
+      const w = world({ gmail: true, hostname: "mail.google.com", href: "https://mail.google.com/mail/u/0/#inbox/x",
+        text: "", mail: MAIL, mailDecoy: decoy });
+      await settle();
+      const mine = w.mailBody.parentNode.children.filter((c) =>
+        c.classList.contains("guardian-banner") && c.attrs.role === "alert");
+      check(mine.length === 1,
+        decoy ? "an email carrying its own .guardian-banner still gets Guardian's warning"
+              : "control: a scam email gets Guardian's inline warning",
+        (decoy ? "a planted .guardian-banner in the email" : "a scam email") +
+          " got " + mine.length + " Guardian warnings");
+    }
   }
 
   console.log(fails === 0

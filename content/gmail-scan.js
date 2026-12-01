@@ -17,6 +17,10 @@
   // holding on to them.
   const fingerprints = new WeakMap();
 
+  // Message body -> the inline warning Guardian drew above it. In this
+  // isolated world, where neither Gmail nor the email can reach it.
+  const warnings = new WeakMap();
+
   // Length plus a 32-bit FNV-1a hash of the whole text. It cannot be turned
   // back into the text, and it changes when any part of the body does - the
   // old 120-character prefix missed a change further down a long message.
@@ -114,9 +118,18 @@
     bodyEl.setAttribute(FLAGGED_ATTR, "1");
 
     // Warning first: it must never depend on the background worker.
-    if (!bodyEl.parentElement.querySelector(".guardian-banner")) {
+    //
+    // "Is my warning already here?" is answered from the element Guardian
+    // drew, held in this script's own memory - never by searching Gmail's
+    // page for the class name. That search covered the email body itself, so
+    // a scam email whose HTML carried <div class="guardian-banner"></div> was
+    // marked flagged and got no warning at all. The same planted-decoy hole
+    // was closed in page-scan.js in 1.2.0.
+    const mine = warnings.get(bodyEl);
+    if (!(mine && mine.isConnected)) {
       const banner = guardianBuildBanner(reason, "inline", { source: "email" });
       bodyEl.parentElement.insertBefore(banner, bodyEl);
+      warnings.set(bodyEl, banner);
     }
 
     // The history entry names where the email came from, never what it said.

@@ -130,6 +130,15 @@
     }
     // Let the popup button still ask about this page.
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      // The worker asking whether the document it flagged is still here. This
+      // caution is not a scam warning, so the answer is always "no": a flag
+      // left over from a scam page this tab showed before is cleared.
+      if (msg && msg.type === "guardianStillHere") {
+        if (window.top === window.self) {
+          sendResponse({ flagged: false, href: location.href });
+        }
+        return;
+      }
       if (msg && msg.type === "guardianCollect") {
         sendResponse({
           title: document.title,
@@ -161,6 +170,28 @@
   // collection, no "might be a scam" strip, no download-advert covers.
   const trusted = guardianIsAllowlisted(hostname);
 
+  // Hosts where a verdict about one page must stay about that one page: the
+  // trusted ones, and the shared ones where one hostname fronts many
+  // unrelated people (storage.googleapis.com, ipfs.io, dropboxusercontent...).
+  // The worker scopes reports and feed entries this way, and dismissals have
+  // to follow the same rule: a dismissal on storage.googleapis.com used to be
+  // applied to the whole host, so "This is not a scam" on one bucket quieted
+  // a feed-listed phishing page in every other bucket, and the first scam on
+  // ipfs.io could collect a dismissal that every later one benefited from.
+  //
+  // The page key only counts when it describes the host being judged. A local
+  // demo page (file://) that declares another hostname has no page key at
+  // all, the same rule the worker applies to its address checks.
+  const pageScoped = guardianPageScopedHost(hostname, guardianIsAllowlisted);
+  let pageKey = "";
+  try {
+    if (new URL(location.href).hostname.toLowerCase() === hostname) {
+      pageKey = guardianPageKey(location.href);
+    }
+  } catch (e) {
+    pageKey = "";
+  }
+
   // Personal allowlist: sites the person marked "This is not a scam" are
   // trusted from then on, which also fixes rare false positives.
   // guardianAdOptOut is read here too, but is a SEPARATE store on purpose:
@@ -186,16 +217,27 @@
     // meant "Is this a scam?" answered "We could not check this page" and the
     // person had no way to undo the very click that caused it.
     // Go silent instead - same effect on warnings, but still able to answer.
+    //
+    // These entries name whole hosts, so they are ignored on a page-scoped
+    // host: one old click on one bucket must not quiet every other bucket.
+    const sameHost = (d) =>
+      !!d && !String(d).includes("://") && (hostname === d || hostname.endsWith("." + d));
     const ua = stored.guardianUserAllowlist || [];
-    if (ua.some((d) => hostname === d || hostname.endsWith("." + d))) {
+    if (!pageScoped && ua.some(sameHost)) {
       dismissLevel = 2;
     }
-    // How often has this person told us we were wrong about THIS host?
+    // How often has this person told us we were wrong about THIS host (or,
+    // on a page-scoped host, about this exact page)?
     // 0 = warn normally, 1 = soften to the calm strip, 2+ = stay silent.
+    // A page-scoped homepage has no page key, so nothing there is remembered.
     const counts = stored.guardianDismissals || {};
-    for (const h of Object.keys(counts)) {
-      if (hostname === h || hostname.endsWith("." + h)) {
-        dismissLevel = Math.max(dismissLevel, counts[h] || 0);
+    if (pageScoped) {
+      if (pageKey && Object.prototype.hasOwnProperty.call(counts, pageKey)) {
+        dismissLevel = Math.max(dismissLevel, counts[pageKey] || 0);
+      }
+    } else {
+      for (const h of Object.keys(counts)) {
+        if (sameHost(h)) dismissLevel = Math.max(dismissLevel, counts[h] || 0);
       }
     }
     const opt = stored.guardianAdOptOut || [];
@@ -392,8 +434,16 @@
     // that emptied the old one or rewrote its text before removing it must
     // not get its edited version shown back to the person.
     bannerEl = guardianBuildBanner(bannerReason, "page", {
-      hostname: location.hostname, // the real host, for the personal allowlist
+      // The real host, so the worker can match the dismissal to this tab and
+      // take the red mark off it.
+      hostname: location.hostname,
       source: "website",
+      // A warning drawn here only because a SUB-FRAME was caught (the worker
+      // relayed it) is about that frame, not this site. Dismissing it must
+      // not be recorded as "this site is fine": the next warning about this
+      // site's own content would come up softened, and the popup would tell
+      // the person they had said so.
+      remember: !(bannerOpts && bannerOpts.relayed),
       signals: guardianSignals(bannerOpts)
     });
     guardianOwnMutation = true;
@@ -481,6 +531,26 @@
   // the full-page overlay too. The popup's "Is this a scam?" button asks
   // this frame for the page's current state via guardianCollect.
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    // The worker checking that the document it put a red mark on is still the
+    // one in the tab, and still warned about. It asks on every address change
+    // and every finished load, and clears the mark when nothing says yes. It
+    // used to clear the mark on any "loading" event, which a sub-frame load
+    // also fires, so a scam page could erase every trace of its warning
+    // without reloading. A web page cannot answer for this script.
+    //
+    // Answered by the TOP frame only, at once, in every branch (trusted or
+    // not). "Flagged" means the full warning went up and the PERSON has not
+    // dismissed it; the page deleting it does not count, since the red mark
+    // exists precisely to outlive that.
+    if (msg && msg.type === "guardianStillHere") {
+      if (window.top === window.self) {
+        sendResponse({
+          flagged: flagged && !(bannerEl && bannerEl.__guardianDismissed),
+          href: location.href
+        });
+      }
+      return;
+    }
     if (trusted) {
       // On a trusted site this script only knows one thing worth saying: that
       // the page's own address is listed and it has been flagged. Otherwise it
@@ -504,7 +574,11 @@
       }
       return;
     }
-    if (msg && msg.type === "guardianShowOverlay") showOverlay(msg.reason);
+    if (msg && msg.type === "guardianShowOverlay") {
+      // relayed: the detection was some frame's, not this page's own (when
+      // this frame flagged itself, it is already flagged and this is a no-op).
+      showOverlay(msg.reason, { relayed: true });
+    }
     if (msg && msg.type === "guardianAdUndo") {
       // Disarm as well as restore. Without this, the next ad rotation inserts
       // a fresh anchor, the scan re-covers it, and the person's off switch
@@ -533,7 +607,12 @@
         reputation: rep,
         text: text.slice(0, 3000),
         score: result.score,
-        isScam: result.isScam || flagged,
+        // A frame that may not warn about the page never claims "scam" either.
+        // A cross-site advert or widget frame with scareware wording draws
+        // nothing, sends nothing and puts no mark on the toolbar - and then
+        // used to tell the popup the page around it was a scam, because it
+        // answered this question too.
+        isScam: flagged || (canEscalate(false) && result.isScam),
         category: looksLikeDownloadPage() ? "download" : "",
         links: collectOutgoingLinks()
       });

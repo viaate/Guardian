@@ -1209,13 +1209,16 @@ function guardianBuildBanner(reason, mode, context) {
     // Dismissing IS the person telling us we got it wrong. Log it as a
     // false positive and, for full-page website warnings, remember this
     // site so Guardian stops warning on it. (Remote-tool cautions and the
-    // demo never remember, and email dismissals only log.)
+    // demo never remember, email dismissals only log, and a caller can pass
+    // remember:false for a warning that is not about the site it is drawn
+    // on - one relayed from a sub-frame. The hostname is still sent then, so
+    // the worker can take the red mark off this tab.)
     try {
       chrome.runtime.sendMessage({
         type: "reportMistake",
         hostname: context.hostname || "",
         source: context.source || "website",
-        remember: mode === "page" && !!context.hostname,
+        remember: mode === "page" && !!context.hostname && context.remember !== false,
         reason
       });
     } catch (e) {
