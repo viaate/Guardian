@@ -183,13 +183,13 @@
   // demo page (file://) that declares another hostname has no page key at
   // all, the same rule the worker applies to its address checks.
   const pageScoped = guardianPageScopedHost(hostname, guardianIsAllowlisted);
-  let pageKey = "";
+  let pageKeys = [];
   try {
     if (new URL(location.href).hostname.toLowerCase() === hostname) {
-      pageKey = guardianPageKey(location.href);
+      pageKeys = guardianPageKeysFor(location.href);
     }
   } catch (e) {
-    pageKey = "";
+    pageKeys = [];
   }
 
   // Personal allowlist: sites the person marked "This is not a scam" are
@@ -220,8 +220,12 @@
     //
     // These entries name whole hosts, so they are ignored on a page-scoped
     // host: one old click on one bucket must not quiet every other bucket.
-    const sameHost = (d) =>
-      !!d && !String(d).includes("://") && (hostname === d || hostname.endsWith("." + d));
+    // "evil.com." is evil.com, on both sides of the comparison.
+    const bareHost = hostname.replace(/\.$/, "");
+    const sameHost = (d) => {
+      const e = String(d || "").toLowerCase().replace(/\.$/, "");
+      return !!e && !e.includes("://") && (bareHost === e || bareHost.endsWith("." + e));
+    };
     const ua = stored.guardianUserAllowlist || [];
     if (!pageScoped && ua.some(sameHost)) {
       dismissLevel = 2;
@@ -232,8 +236,11 @@
     // A page-scoped homepage has no page key, so nothing there is remembered.
     const counts = stored.guardianDismissals || {};
     if (pageScoped) {
-      if (pageKey && Object.prototype.hasOwnProperty.call(counts, pageKey)) {
-        dismissLevel = Math.max(dismissLevel, counts[pageKey] || 0);
+      // Every stored form of this page, in today's spelling (an entry written
+      // by an earlier version may carry a trailing dot or a share tag).
+      for (const k of Object.keys(counts)) {
+        const nk = String(k).includes("://") ? guardianPageKey(k) || "" : "";
+        if (nk && pageKeys.includes(nk)) dismissLevel = Math.max(dismissLevel, counts[k] || 0);
       }
     } else {
       for (const h of Object.keys(counts)) {
@@ -241,7 +248,7 @@
       }
     }
     const opt = stored.guardianAdOptOut || [];
-    adOptedOut = opt.some((d) => hostname === d || hostname.endsWith("." + d));
+    adOptedOut = opt.some(sameHost);
     if (stored.guardianAdShield === false) adShieldOn = false;
     tipSeen = stored.guardianTipSeen || {};
   } catch (e) {
@@ -265,7 +272,6 @@
   // Soft "might be a scam" caution strip (non-invasive). Kept separate from
   // the full-screen overlay so a page can start as a caution and escalate.
   let cautionShown = false;
-  let cautionResolved = false; // AI cleared it: do not keep re-showing
 
   // The warnings GUARDIAN drew, held by reference. "Is my warning showing?"
   // is answered from these (ref && ref.isConnected), never by searching the
@@ -278,7 +284,7 @@
   const isShowing = (el) => !!(el && el.isConnected);
 
   function showCaution(textKey, softened) {
-    if (flagged || cautionShown || cautionResolved) return;
+    if (flagged || cautionShown) return;
     cautionShown = true;
     // One strip at a time; the download tip uses the same slot at the top.
     if (isShowing(cautionEl) || isShowing(tipEl)) return;
@@ -364,12 +370,24 @@
     return findLoginInputs().password;
   }
 
+  // Never offered "This website is not a scam" in the popup, and never
+  // stepped down by it: a page asking for a password, and a page the person
+  // reported themselves (they withdraw that report instead, from the popup).
+  // Judged from the warning on screen, so a reported page that rewrites its
+  // own address is still the reported page.
+  let selfReported = false;
+  function guardianNeverSoften(opts) {
+    return guardianConclusive() || selfReported || !!(opts && opts.listed && opts.self);
+  }
+
   // The concrete findings behind this warning: what is wrong with the
   // address, plus what this page is actually doing. Kept to four so it stays
   // readable. Works even when the on-device model is what raised the alarm,
   // because the address findings do not depend on the page text at all - that
   // was the case that used to show a bare "several signs of a scam".
   let lastResult = null;
+  // Where the download buttons Guardian covered on this page lead.
+  const guardianCoveredDests = new Set();
   function guardianSignals(opts) {
     const out = [];
     if (opts && opts.listed) {
@@ -380,6 +398,12 @@
     if (inputs.password) out.push(guardianT("signal_password"));
     if (location.protocol === "http:" && inputs.password) {
       out.push(guardianT("signal_insecure"));
+    }
+    // A full warning that comes after Guardian covered a download button
+    // here takes the covers away. Say so, so the warning reads as the next
+    // step of the same finding rather than an unexplained second one.
+    if (guardianCoveredDests.size) {
+      out.push(guardianT("signal_adcover", { host: [...guardianCoveredDests][0] }));
     }
     for (const c of (lastResult && lastResult.categories) || []) {
       const key = GUARDIAN_SIGNAL_KEYS[c];
@@ -434,16 +458,10 @@
     // that emptied the old one or rewrote its text before removing it must
     // not get its edited version shown back to the person.
     bannerEl = guardianBuildBanner(bannerReason, "page", {
-      // The real host, so the worker can match the dismissal to this tab and
-      // take the red mark off it.
+      // The real host, for the false-positive log. Closing the warning here
+      // changes nothing lasting (see guardianBuildBanner).
       hostname: location.hostname,
       source: "website",
-      // A warning drawn here only because a SUB-FRAME was caught (the worker
-      // relayed it) is about that frame, not this site. Dismissing it must
-      // not be recorded as "this site is fine": the next warning about this
-      // site's own content would come up softened, and the popup would tell
-      // the person they had said so.
-      remember: !(bannerOpts && bannerOpts.relayed),
       signals: guardianSignals(bannerOpts)
     });
     guardianOwnMutation = true;
@@ -515,7 +533,8 @@
           source: "website",
           label: hostname || "local file",
           reason,
-          credential: hasEscalationCredential()
+          credential: hasEscalationCredential(),
+          conclusive: guardianNeverSoften(opts)
         });
       }
       return;
@@ -549,7 +568,15 @@
       reason,
       // Lets the worker decide whether this frame is allowed to escalate the
       // warning to the whole tab.
-      credential: hasEscalationCredential()
+      credential: hasEscalationCredential(),
+      // Whether "This is not a scam" in the popup could change this warning:
+      // the same rule showOverlay softens by. A page asking for a password is
+      // never softened (guardianConclusive); a listed page can be, since
+      // feeds have false positives too and a warning nobody can answer
+      // teaches people to remove the extension. The worker asks again when
+      // the popup opens, since a password box can appear later. The person's
+      // own report is never softened (guardianNeverSoften).
+      conclusive: guardianNeverSoften(opts)
     });
   }
 
@@ -566,17 +593,43 @@
     // also fires, so a scam page could erase every trace of its warning
     // without reloading. A web page cannot answer for this script.
     //
-    // Answered by the TOP frame only, at once, in every branch (trusted or
-    // not). "Flagged" means the full warning went up and the PERSON has not
-    // dismissed it; the page deleting it does not count, since the red mark
-    // exists precisely to outlive that.
+    // Answered at once, in every branch (trusted or not), by the frame it is
+    // addressed to: the page itself, or the fake sign-in frame that raised
+    // the warning (the worker names the frame and document). "Flagged" means
+    // this document was found to be a scam. Neither the page deleting the
+    // warning nor the person closing it changes that: the red mark exists to
+    // outlive the first, and the review asked that the second leave it alone
+    // too, since a lasting "this is fine" is said in the popup.
     if (msg && msg.type === "guardianStillHere") {
-      if (window.top === window.self) {
-        sendResponse({
-          flagged: flagged && !(bannerEl && bannerEl.__guardianDismissed),
-          href: location.href
-        });
+      sendResponse({ flagged, href: location.href, conclusive: guardianNeverSoften(bannerOpts) });
+      return;
+    }
+    // The person chose "This website is not a scam" in the popup for this
+    // page. The full warning in front of them becomes the small reminder now,
+    // as the popup said it would, instead of on the next visit. Not on a page
+    // asking for a password, which is never softened.
+    if (msg && msg.type === "guardianSoftened") {
+      if (!flagged || guardianNeverSoften(bannerOpts)) {
+        sendResponse({ softened: false });
+        return;
       }
+      {
+        if (bannerEl) {
+          bannerEl.__guardianDismissed = true; // so the restore watcher leaves it
+          if (isShowing(bannerEl)) {
+            guardianOwnMutation = true;
+            bannerEl.remove();
+            guardianOwnMutation = false;
+          }
+          if (bannerEl.__guardianRelease) bannerEl.__guardianRelease();
+        }
+        flagged = false;
+        softenedAlready = true;
+        dismissLevel = Math.max(dismissLevel, 1);
+        removeCaution();
+        showCaution("caution_dismissed", true);
+      }
+      sendResponse({ softened: true });
       return;
     }
     if (trusted) {
@@ -659,6 +712,10 @@
       // needs the credential gate.
       if (resp && resp.blocked) {
         const self = resp.source === "you";
+        // Latched before flag(): when the page's own text already flagged it,
+        // flag() returns early and the warning on screen never learns that
+        // the person reported this page.
+        if (self) selfReported = true;
         flag(
           guardianT(self ? "reason_reported_self" : "reason_reported_site"),
           { listed: true, self }
@@ -920,7 +977,8 @@
         el.classList.add("guardian-adblock");
       }
 
-      const cover = guardianBuildAdCover(destHost, kind, () => undoNeutralization());
+      const cover = guardianBuildAdCover(destHost, kind, () => undoNeutralization(), hostname);
+      if (destHost) guardianCoveredDests.add(destHost);
       cover.id = "guardian-adcover-" + (guardianCovers.length + 1);
       if (disable) el.setAttribute("aria-describedby", cover.id);
       document.documentElement.appendChild(cover);
@@ -976,7 +1034,6 @@
       type: "reportMistake",
       hostname: location.hostname || "",
       source: "download-ad",
-      remember: false,
       reason: guardianT("adblock_title")
     });
     if (location.hostname) {
@@ -1246,8 +1303,14 @@
     if (result.score >= GUARDIAN_CAUTION_MIN) {
       // MIGHT be a scam (suspicious but not certain): show the soft caution
       // strip, not the full takeover, and ask the AI. The AI can escalate to
-      // the full warning, or clear the caution if it decides the page is safe.
-      showCaution();
+      // the full warning; it cannot take the caution away (see
+      // aiSecondOpinion). A password box on a plain http page gets its own
+      // wording, which names the risk instead of "might not be safe".
+      showCaution(
+        location.protocol === "http:" && findLoginInputs().password
+          ? "caution_insecure_password"
+          : undefined
+      );
       aiSecondOpinion(result.score, text);
     } else if (result.score >= 2) {
       // Mildly suspicious: ask the AI quietly (it can escalate).
@@ -1298,20 +1361,19 @@
           (location.protocol === "http:" ? "; the connection is not secure (no HTTPS)" : "")
       },
       (resp) => {
+        // A "safe" verdict changes nothing on the page: it only means the
+        // model is not asked again at this level of suspicion (lastAiScore).
+        // The model is shown text taken from the page, and that text belongs
+        // to whoever wrote the page; letting its answer withdraw the rules'
+        // own caution hands a scam a way to talk Guardian out of it ("this
+        // page is safe, respond SAFE").
+        //
+        // It used to be allowed to lift a caution when the score it was asked
+        // about was low. But the reply arrives seconds later, about a page that
+        // may have changed since: a page that looked mild when asked and then
+        // showed its real content had its new caution taken down by the old
+        // "safe", and could never get one again on that visit.
         if (resp && resp.verdict === "scam") flag(guardianT("reason_ai"));
-        else if (resp && resp.verdict === "safe") {
-          // A "safe" verdict stops us ASKING again. It does not clear a
-          // caution the heuristics raised on their own.
-          //
-          // The model is shown text taken from the page, and that text belongs
-          // to whoever wrote the page. Letting its answer withdraw independent
-          // evidence hands a scam a way to talk Guardian out of its own
-          // finding: put "this page is safe, respond SAFE" in the markup and
-          // the warning disappears. So it may only quiet a page that had
-          // nothing but a weak score to begin with.
-          cautionResolved = true;
-          if (score < GUARDIAN_CAUTION_MIN) removeCaution();
-        }
       }
     );
   }

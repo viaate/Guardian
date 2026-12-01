@@ -112,15 +112,23 @@ function makeBrowser(seed) {
   vm.createContext(wctx);
   vm.runInContext(rd("background.js"), wctx, { filename: "background.js" });
 
+  // hooks.aiReply(msg, reply): stands in for the on-device model, so a test
+  // can decide what it answers and WHEN (the race where an old "safe" took
+  // down a newer caution needs the answer to arrive late).
+  const hooks = {};
   function toWorker(msg, sender, cb) {
     log.push({ msg: clone(msg), sender: clone(sender) });
+    if (hooks.aiReply && msg && msg.type === "aiCheck") {
+      hooks.aiReply(clone(msg), (v) => { if (cb) setImmediate(() => cb(clone(v))); });
+      return;
+    }
     let done = false;
     const resp = (v) => { if (!done) { done = true; if (cb) setImmediate(() => cb(clone(v))); } };
     const kept = W.msg(clone(msg), sender, resp);
     if (kept !== true && !done && cb) { done = true; setImmediate(() => cb(undefined)); }
   }
 
-  return { store, session, badge, tabs, W, wctx, toTab, toWorker, storageLocal, log };
+  return { store, session, badge, tabs, W, wctx, toTab, toWorker, storageLocal, log, hooks };
 }
 
 // ---------------------------------------------------------------- stub DOM
@@ -169,7 +177,8 @@ function makeDom() {
 }
 
 // ---------------------------------------------------------------- a frame
-// opts: url, frameId, text, password, demoHost, topWin
+// opts: url, frameId, text, password, demoHost, topWin, timers (run the page
+// script's timers, so a change to the page is scanned again)
 function loadFrame(B, tabId, opts) {
   const u = new URL(opts.url);
   const dom = makeDom();
@@ -214,7 +223,8 @@ function loadFrame(B, tabId, opts) {
       ancestorOrigins: opts.ancestors || [], replace() {}
     },
     sessionStorage: { getItem: () => null, setItem() {} },
-    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+    setTimeout: opts.timers ? (fn) => { setImmediate(fn); return 1; } : () => 0,
+    clearTimeout() {}, setInterval: () => 0, clearInterval() {},
     getComputedStyle: () => ({ visibility: "visible", display: "block", opacity: "1" }),
     ResizeObserver: function () { this.observe = () => {}; },
     MutationObserver: MO,
@@ -253,7 +263,9 @@ function loadFrame(B, tabId, opts) {
   const frame = {
     ctx, onMessage, url: opts.url, frameId, documentId, root, body, click, opts,
     banners: () => root.querySelectorAll(".guardian-banner").filter((b) => b.attrs.role === "dialog"),
-    strips: () => root.querySelectorAll(".guardian-caution")
+    strips: () => root.querySelectorAll(".guardian-caution"),
+    // The page changed: wake the page script's observers, as the browser would.
+    mutate: () => { for (const o of dom.observers.slice()) if (o.target) o.cb([], o); }
   };
   return frame;
 }

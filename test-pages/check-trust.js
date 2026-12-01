@@ -163,12 +163,56 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
       // A trailing dot is the same host: it must not take Gmail out of the rule.
       ["https://mail.google.com./mail/u/0/#inbox/FMfcgzScam", ""],
       ["mailto:someone@example.com", ""],
-      ["not a url", ""]
+      ["not a url", ""],
+      // The trailing dot of a fully qualified name is the same host in the
+      // key too: it used to stay in, so a report on the form did not cover
+      // https://docs.google.com./forms/... (review audit).
+      ["https://Docs.Google.com./forms/d/e/X/viewform?usp=sf_link", "https://docs.google.com/forms/d/e/X/viewform?usp=sf_link"],
+      ["https://example.org.:8443/a/b", "https://example.org:8443/a/b"]
     ];
     const wrong = cases.filter(([i, want]) => k(i) !== want);
     typeof ctx.guardianTrustedPageKey === "undefined" && wrong.length === 0
       ? ok("page keys (shared): origin lowercased, path kept, query verbatim, no fragment, no homepage, no Gmail")
       : bad("page keys wrong: " + wrong.map(([i, w]) => i + " -> " + k(i) + " (want " + w + ")").join("; "));
+    // The core key drops only what never names a page: share and campaign
+    // tags, Google Forms pre-fills, a signed link's credentials, and the
+    // parameters that carry the visitor's own email, by name. A query that
+    // names the page stays. A first version decided by the number of path
+    // segments, and one report of a Microsoft Form (ResponsePage.aspx?id=...)
+    // became a report of every one; a second dropped any email-valued
+    // parameter, and on PayPal donate, Calendar and Teams links that address
+    // is the page.
+    const core = ctx.guardianPageKeyCore;
+    const coreCases = [
+      ["https://docs.google.com/forms/d/e/X/viewform?usp=sf_link&entry.123=Bob&emailAddress=me%40example.com",
+        "https://docs.google.com/forms/d/e/X/viewform"],
+      ["https://storage.googleapis.com/bucket/login.html?X-Goog-Signature=abc&X-Goog-Date=1",
+        "https://storage.googleapis.com/bucket/login.html"],
+      ["https://forms.office.com/Pages/ResponsePage.aspx?id=PHISH&utm_source=mail",
+        "https://forms.office.com/Pages/ResponsePage.aspx?id=PHISH"],
+      ["https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=APP&login_hint=me%40example.com",
+        "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=APP"],
+      ["https://drive.google.com/open?id=ABC", "https://drive.google.com/open?id=ABC"],
+      ["https://www.google.com/url?q=https://evil.example", "https://www.google.com/url?q=https://evil.example"],
+      ["https://www.mediafire.com/?k3j2h1x9q", "https://www.mediafire.com?k3j2h1x9q"],
+      ["https://docs.google.com/forms/d/e/X/viewform", "https://docs.google.com/forms/d/e/X/viewform"],
+      ["https://www.paypal.com/donate?business=relief%40example.org&currency_code=USD",
+        "https://www.paypal.com/donate?business=relief%40example.org&currency_code=USD"],
+      ["https://calendar.google.com/calendar/u/0/r?cid=parish%40group.calendar.google.com",
+        "https://calendar.google.com/calendar/u/0/r?cid=parish%40group.calendar.google.com"],
+      ["https://teams.microsoft.com/l/chat/0/0?users=pat%40example.org",
+        "https://teams.microsoft.com/l/chat/0/0?users=pat%40example.org"],
+      // A homepage with nothing but a share tag keeps its full key, as before.
+      ["https://www.google.com/?usp=sharing", "https://www.google.com?usp=sharing"],
+      ["https://docs.google.com/", ""]
+    ];
+    const coreWrong = coreCases.filter(([i, want]) => core(i) !== want);
+    coreWrong.length === 0 &&
+    JSON.stringify(ctx.guardianPageKeysFor("https://docs.google.com/forms/d/e/X/viewform?usp=sf")) ===
+      JSON.stringify(["https://docs.google.com/forms/d/e/X/viewform?usp=sf", "https://docs.google.com/forms/d/e/X/viewform"]) &&
+    ctx.guardianPageKeysFor("https://www.google.com/?usp=sharing").length === 1
+      ? ok("core keys drop only share tags, pre-fills, signatures and the visitor's own email")
+      : bad("core keys wrong: " + coreWrong.map(([i, w]) => i + " -> " + core(i) + " (want " + w + ")").join("; "));
     ctx.bgPageScopedHost("storage.googleapis.com") && ctx.bgPageScopedHost("docs.google.com") &&
     ctx.bgPageScopedHost("mail.google.com") && ctx.bgPageScopedHost("docs.google.com.") &&
     !ctx.bgPageScopedHost("shop.example")
@@ -188,9 +232,61 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
     (await w.check(FORM + "#section")) === "feed"
       ? ok("...also with a #fragment on the address")
       : bad("a #fragment hid a listed trusted page");
-    (await w.check(NEIGHBOUR)) === "" && (await w.check(FORM + "?other=1")) === ""
+    (await w.check(NEIGHBOUR)) === "" && (await w.check(NEIGHBOUR + "?usp=sf_link")) === ""
       ? ok("a neighbouring page on that trusted host is not")
       : bad("a feed entry on a trusted host spread to a neighbouring page");
+    // The same listed page with text added after the "?" (Google adds
+    // ?usp=sf_link to every shared form link; a phisher can add anything), or
+    // with the trailing dot of a fully qualified name. Both used to hide it.
+    (await w.check(FORM + "?usp=sf_link")) === "feed" &&
+    (await w.check(FORM + "?email=victim%40example.com")) === "feed" &&
+    (await w.check(FORM.replace("docs.google.com", "docs.google.com."))) === "feed"
+      ? ok("...the listed page is still caught with a query added or a trailing dot")
+      : bad("a query or a trailing dot hid a listed trusted page");
+    // An entry listed WITH a query names only that exact query: it does not
+    // spread to the rest of a query-routed endpoint.
+    const q = makeWorker({ feedBody: [
+      "https://drive.google.com/open?id=PHISH",
+      "https://forms.office.com/Pages/ResponsePage.aspx?id=PHISH&utm_source=x",
+      "https://docs.google.com/forms/d/e/SHARED/viewform?usp=sf_link"
+    ].join("\n") });
+    await q.ctx.refreshBlocklist();
+    (await q.check("https://drive.google.com/open?id=PHISH")) === "feed" &&
+    (await q.check("https://drive.google.com/open?id=HONEST")) === "" &&
+    (await q.check("https://drive.google.com/open")) === "" &&
+    (await q.check("https://forms.office.com/Pages/ResponsePage.aspx?id=PHISH")) === "feed" &&
+    (await q.check("https://forms.office.com/Pages/ResponsePage.aspx?id=HONEST")) === ""
+      ? ok("an entry whose query names the page matches that page only")
+      : bad("a listed query-routed page spread to other ids");
+    (await q.check("https://docs.google.com/forms/d/e/SHARED/viewform")) === "feed"
+      ? ok("an entry listed with a share tag also matches the page without it")
+      : bad("a feed entry's share tag hid the plain address");
+
+    // The person's report of one Microsoft Form is about that form only.
+    const ms = makeWorker();
+    const PH = "https://forms.office.com/Pages/ResponsePage.aspx?id=PHISH";
+    await ms.send({ type: "reportScam", hostname: "forms.office.com", url: PH + "&utm_source=mail" }, POPUP);
+    JSON.stringify(ms.store.guardianUserBlocklist) === JSON.stringify([PH]) &&
+    (await ms.check(PH)) === "you" &&
+    (await ms.check("https://forms.office.com/Pages/ResponsePage.aspx?id=SCHOOL")) === ""
+      ? ok("reporting one Microsoft Form stores that form and warns on no other")
+      : bad("a Microsoft Form report: " + JSON.stringify(ms.store.guardianUserBlocklist));
+    const pp = makeWorker();
+    await pp.send({ type: "reportScam", hostname: "www.paypal.com",
+      url: "https://www.paypal.com/donate?business=fake-relief%40example.net" }, POPUP);
+    (await pp.check("https://www.paypal.com/donate?business=fake-relief%40example.net")) === "you" &&
+    (await pp.check("https://www.paypal.com/donate?business=real-charity%40example.org")) === ""
+      ? ok("reporting one fake PayPal donate page warns on no real charity's")
+      : bad("a PayPal donate report: " + JSON.stringify(pp.store.guardianUserBlocklist));
+    // A trusted homepage reached with only a tracking tag can still be reported,
+    // as in 1.2.0, and that report is about that exact address.
+    const tag = makeWorker();
+    const TAGGED = "https://free-grant.wordpress.com/?utm_source=sms&utm_campaign=grant";
+    const tr = await tag.send({ type: "reportScam", hostname: "free-grant.wordpress.com", url: TAGGED }, POPUP);
+    tr.ok === true && (await tag.check(TAGGED)) === "you" &&
+    (await tag.check("https://free-grant.wordpress.com/")) === ""
+      ? ok("a homepage reached with only a tracking tag can still be reported, exactly")
+      : bad("tagged homepage report: " + JSON.stringify(tr));
     (await w.check("https://docs.google.com/")) === "" && (await w.check("https://github.com/")) === ""
       ? ok("a trusted homepage in a feed is never blocked")
       : bad("a trusted homepage was blocked");
@@ -249,19 +345,90 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
       : bad("after withdrawing: " + JSON.stringify(left));
   }
 
+  // --- 3b. the trailing dot, on ordinary hosts too -----------------------------
+  // A report made at "prize.example." stored the dot; once matching dropped it,
+  // that report stopped working (review of the follow-up change).
+  {
+    const w = makeWorker({ feedBody: ["https://feed-dot.example./x",
+      "https://storage.googleapis.com/bucket-b/login.html", "https://bit.ly/3AbCdEf"].join(String.fromCharCode(10)) });
+    await w.ctx.refreshBlocklist();
+    await w.send({ type: "reportScam", hostname: "prize.example.", url: "https://prize.example./claim" }, POPUP);
+    JSON.stringify(w.store.guardianUserBlocklist) === JSON.stringify(["prize.example"]) &&
+    (await w.check("https://prize.example./claim")) === "you" &&
+    (await w.check("https://prize.example/claim")) === "you" &&
+    (await w.check("https://feed-dot.example/y")) === "feed" &&
+    (await w.check("https://feed-dot.example./y")) === "feed"
+      ? ok("a report or feed entry with a trailing dot matches both spellings, and is stored without it")
+      : bad("trailing dot: " + JSON.stringify(w.store.guardianUserBlocklist));
+    (await w.check("https://storage.googleapis.com./bucket-b/login.html")) === "feed" &&
+    (await w.check("https://bit.ly./3AbCdEf")) === "feed"
+      ? ok("...and a listed page on a shared host or a short link, reached with the dot")
+      : bad("trailing dot: " + JSON.stringify(w.store.guardianUserBlocklist));
+    const st = await w.send({ type: "siteState", url: "https://prize.example./claim" }, POPUP);
+    await w.send({ type: "withdrawReport", hostname: "prize.example.", url: "https://prize.example./claim" }, POPUP);
+    st.state === "reported" && (w.store.guardianUserBlocklist || []).length === 0 &&
+    (await w.check("https://prize.example/claim")) === ""
+      ? ok("...and it is shown as reported, and can be withdrawn, from the dotted address")
+      : bad("dotted report state " + JSON.stringify(st) + ", left " + JSON.stringify(w.store.guardianUserBlocklist));
+
+    // Entries 1.2.0 stored with the dot, or with a dotted page key, still count.
+    const old = makeWorker({ seed: {
+      guardianUserBlocklist: ["old-dot.example.", "https://docs.google.com./forms/d/e/OLDDOT/viewform"],
+      guardianDismissals: { "soft-dot.example.": 2 }
+    } });
+    (await old.check("https://old-dot.example/a")) === "you" &&
+    (await old.check("https://docs.google.com/forms/d/e/OLDDOT/viewform")) === "you" &&
+    (await old.send({ type: "siteState", url: "https://soft-dot.example/" }, POPUP)).state === "quiet"
+      ? ok("entries an earlier version stored with a trailing dot keep working")
+      : bad("old dotted entries were dropped");
+  }
+
+  // --- 3c. upgrading tidies softenings that contradict a report ---------------
+  {
+    const w = makeWorker({ seed: {
+      guardianUserBlocklist: ["reported.example", "https://docs.google.com/forms/d/e/R/viewform"],
+      guardianDismissals: {
+        "reported.example": 1, "login.reported.example": 1,
+        "https://docs.google.com/forms/d/e/R/viewform": 1,
+        "silenced.reported.example": 2, "other.example": 1
+      }
+    } });
+    await w.ctx.bgDropSoftForReported();
+    JSON.stringify(w.store.guardianDismissals) ===
+      JSON.stringify({ "silenced.reported.example": 2, "other.example": 1 })
+      ? ok("an upgrade drops level-1 softenings on what the person reported, and nothing else")
+      : bad("after the upgrade tidy-up: " + JSON.stringify(w.store.guardianDismissals));
+
+    const sub = makeWorker({ seed: { guardianDismissals: { "login.prize.example": 1, "prize.example.net": 1 } } });
+    await sub.send({ type: "reportScam", hostname: "prize.example", url: "https://prize.example/claim" }, POPUP);
+    JSON.stringify(sub.store.guardianDismissals) === JSON.stringify({ "prize.example.net": 1 }) &&
+    (await sub.send({ type: "siteState", url: "https://login.prize.example/" }, POPUP)).state === "reported"
+      ? ok("reporting a site takes back what was said about its subdomains, and nothing else")
+      : bad("after reporting the site: " + JSON.stringify(sub.store.guardianDismissals));
+  }
+
   // --- 4. soft / quiet, and who may change them -------------------------------
   {
     const w = makeWorker({ seed: { guardianUserAllowlist: ["old-trusted.example"] } });
     const host = "shop.example";
     const href = "https://shop.example/basket";
-    await w.send({ type: "reportMistake", hostname: host, source: "website", remember: true }, page(href));
+    await w.send({ type: "reportMistake", hostname: host, source: "website" }, page(href));
+    (await w.send({ type: "siteState", url: href }, POPUP)).state === "none"
+      ? ok("closing a warning on the page leaves the site as it was")
+      : bad("an in-page dismissal changed the site: " + JSON.stringify(await w.send({ type: "siteState", url: href }, POPUP)));
+    const soft = await w.send({ type: "softenSite", hostname: host, url: href }, POPUP);
+    soft.ok === true && soft.scope === "site" &&
     (await w.send({ type: "siteState", url: href }, POPUP)).state === "soft"
-      ? ok("one dismissal makes the site soft")
-      : bad("after one dismissal: " + JSON.stringify(await w.send({ type: "siteState", url: href }, POPUP)));
+      ? ok("\"This website is not a scam\" in the popup makes the site soft")
+      : bad("softenSite: " + JSON.stringify(soft));
     const r = await w.send({ type: "silenceSite", hostname: host }, POPUP);
     r.ok === true && (await w.send({ type: "siteState", url: href }, POPUP)).state === "quiet"
       ? ok("silencing from the popup makes it quiet")
       : bad("silenceSite: " + JSON.stringify(r));
+    await w.send({ type: "softenSite", hostname: host, url: href }, POPUP);
+    w.store.guardianDismissals[host] === 2
+      ? ok("softening never lowers a silence the person chose")
+      : bad("softening lowered a silence to " + w.store.guardianDismissals[host]);
     (await w.send({ type: "siteState", url: "https://old-trusted.example/" }, POPUP)).state === "quiet"
       ? ok("a site trusted under the old one-click rule reads as quiet")
       : bad("legacy allowlist not reported quiet");
@@ -272,6 +439,7 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
     const refused = [];
     for (const m of [
       { type: "silenceSite", hostname: "scam.example" },
+      { type: "softenSite", hostname: "scam.example", url: "https://scam.example/" },
       { type: "clearDismissals", hostname: host },
       { type: "reportScam", hostname: "innocent.example", url: "https://innocent.example/x" },
       { type: "withdrawReport", hostname: host, url: href },
@@ -282,7 +450,7 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
       if (!(a && a.ok === false && a.reason === "not-allowed")) refused.push(m.type + " -> " + JSON.stringify(a));
     }
     refused.length === 0 && JSON.stringify(w.store) === before
-      ? ok("a content script cannot silence, clear, report, withdraw or read state (not-allowed)")
+      ? ok("a content script cannot silence, soften, clear, report, withdraw or read state (not-allowed)")
       : bad("content script was obeyed: " + refused.join("; "));
     // A sender whose address merely CONTAINS the extension's address.
     const sneaky = await w.send({ type: "silenceSite", hostname: "scam.example" },
@@ -293,38 +461,40 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
   }
 
   // --- 5. what a content script's dismissal can and cannot do ----------------
+  // The external review: an in-page "This is not a scam" closes the warning,
+  // and any lasting change is made in the popup. It used to soften the next
+  // warning on that site from inside the page, the one place the scam controls.
   {
     const href = "https://shop.example/basket";
     const dismiss = (extra = {}) =>
-      Object.assign({ type: "reportMistake", hostname: "shop.example", source: "website", remember: true }, extra);
+      Object.assign({ type: "reportMistake", hostname: "shop.example", source: "website" }, extra);
     const count = (w) => ((w.store.guardianDismissals || {})["shop.example"] || 0);
 
     const w = makeWorker();
     await w.send(dismiss(), page(href));
-    await w.send(dismiss({ strong: true }), page(href));
-    await w.send(dismiss({ strong: true }), page(href));
-    count(w) === 1
-      ? ok("a top-frame dismissal reaches level 1, and never 2 (strong is ignored)")
-      : bad("dismissal count from a content script: " + count(w));
+    await w.send(dismiss({ remember: true }), page(href));
+    await w.send(dismiss({ remember: true, strong: true }), page(href));
+    !w.store.guardianDismissals && (await w.send({ type: "siteState", url: href }, POPUP)).state === "none"
+      ? ok("a top-frame dismissal records no softening, whatever it asks for")
+      : bad("dismissal recorded from a content script: " + JSON.stringify(w.store.guardianDismissals));
     (w.store.mistakes || []).length === 3
       ? ok("every dismissal is still logged")
       : bad("mistakes logged: " + (w.store.mistakes || []).length);
 
-    const sub = makeWorker();
-    await sub.send(dismiss(), page(href, 1, 3));
-    const cross = makeWorker();
-    await cross.send(dismiss(), page("https://scam.example/"));
-    const email = makeWorker();
-    await email.send(dismiss({ source: "email" }), page(href));
-    count(sub) === 0 && count(cross) === 0 && count(email) === 0
-      ? ok("a sub-frame, another site's page, or an email dismissal records nothing")
-      : bad("ignored dismissals counted: " + [count(sub), count(cross), count(email)]);
-
-    const file = makeWorker();
-    await file.send(dismiss({ hostname: "guardian-demo-blocked-site.test" }), page("file:///C:/demo/reported.html"));
-    ((file.store.guardianDismissals || {})["guardian-demo-blocked-site.test"] || 0) === 1
-      ? ok("a local file: demo page is exempt from the hostname match")
-      : bad("file: demo dismissal not recorded");
+    const others = [];
+    for (const [sender, extra] of [
+      [page(href, 1, 3), {}],
+      [page("https://scam.example/"), {}],
+      [page(href), { source: "email" }],
+      [page("file:///C:/demo/reported.html"), { hostname: "guardian-demo-blocked-site.test", remember: true }]
+    ]) {
+      const o = makeWorker();
+      await o.send(dismiss(extra), sender);
+      if (o.store.guardianDismissals) others.push(JSON.stringify(o.store.guardianDismissals));
+    }
+    others.length === 0
+      ? ok("nor from a sub-frame, another site's page, an email, or a file: demo page")
+      : bad("ignored dismissals recorded: " + others.join("; "));
 
     const quiet = makeWorker({ seed: { guardianDismissals: { "shop.example": 2 } } });
     await quiet.send(dismiss(), page(href));
@@ -405,39 +575,24 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
       ? ok("...and when that load finishes on a page that cannot answer, the flag is cleared")
       : bad("a stale flag survived an unseen navigation");
 
-    // The person says the page is fine, from the page itself.
+    // The person closes the warning on the page. The review asked that this
+    // leave the toolbar mark alone: the page can relabel that button or move
+    // it under the person's mouse, and the mark is the part it cannot reach.
+    // It goes when the person leaves the page, or says so in the popup.
     await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x" }, page(scam, 11));
-    await w.send({ type: "reportMistake", hostname: "evil.example", source: "website", remember: true }, page(scam, 11));
-    await w.send({ type: "reportMistake", hostname: "scam.example", source: "download-ad", remember: false }, page(scam, 11));
-    await w.send({ type: "reportMistake", hostname: "scam.example", source: "website", remember: true }, page(scam, 11, 2));
-    const kept = (await w.send({ type: "tabStatus", tabId: 11 }, POPUP)).flagged;
     await w.send({ type: "reportMistake", hostname: "scam.example", source: "website", remember: true }, page(scam, 11));
-    const cleared = (await w.send({ type: "tabStatus", tabId: 11 }, POPUP)).flagged;
-    kept === true && cleared === false
-      ? ok("only a top-frame dismissal of this very page clears the flag")
-      : bad("reportMistake clearing: kept=" + kept + " cleared=" + cleared);
-
-    // ...with or without remember. A warning relayed into the page from a
-    // fake sign-in frame is dismissed with remember:false (nothing may be
-    // recorded against the site around it), and it must still clear the "!".
-    await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x" }, page(scam, 13));
-    await w.send({ type: "reportMistake", hostname: "scam.example", source: "website", remember: false }, page(scam, 13, 2));
-    await w.send({ type: "reportMistake", hostname: "evil.example", source: "website", remember: false }, page(scam, 13));
-    const kept13 = (await w.flagOf(13)).flagged;
-    delete w.store.guardianDismissals; // the remember:true one above recorded one
-    await w.send({ type: "reportMistake", hostname: "scam.example", source: "website", remember: false }, page(scam, 13));
-    kept13 === true && (await w.flagOf(13)).flagged === false && !w.store.guardianDismissals
-      ? ok("a remember:false dismissal from the top frame of this site clears the flag, and records nothing")
-      : bad("remember:false clearing: kept=" + kept13 + " dismissals=" + JSON.stringify(w.store.guardianDismissals));
-
-    // A local file: demo page names no hostname of its own; it is exempt from
-    // the match, as it is for recording.
+    await w.send({ type: "reportMistake", hostname: "scam.example", source: "website", remember: false }, page(scam, 11));
+    await w.send({ type: "reportMistake", hostname: "scam.example", source: "download-ad" }, page(scam, 11));
+    const kept = (await w.send({ type: "tabStatus", tabId: 11 }, POPUP)).flagged;
+    kept === true
+      ? ok("closing the warning on the page leaves the toolbar flag")
+      : bad("an in-page dismissal cleared the flag");
     const demo = "file:///C:/demo/reported.html";
     await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x" }, page(demo, 14));
-    await w.send({ type: "reportMistake", hostname: "", source: "website", remember: false }, page(demo, 14));
-    (await w.flagOf(14)).flagged === false
-      ? ok("a file: demo page's dismissal clears its flag")
-      : bad("a file: demo dismissal left the flag up");
+    await w.send({ type: "reportMistake", hostname: "", source: "website" }, page(demo, 14));
+    (await w.flagOf(14)).flagged === true
+      ? ok("...on a file: demo page too")
+      : bad("a file: demo dismissal cleared the flag");
 
     // Closing the tab forgets it.
     await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x" }, page(scam, 12));
@@ -459,23 +614,33 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
     const C = "https://storage.googleapis.com/bucket-c/index.html";
     const keyA = "https://storage.googleapis.com/bucket-a/page.html";
     const state = async (w, url) => (await w.send({ type: "siteState", url }, POPUP)).state;
-    const dismiss = { type: "reportMistake", hostname: GCS, source: "website", remember: true };
+    const soften = (url) => ({ type: "softenSite", hostname: GCS, url });
 
     const w = makeWorker();
-    await w.send(dismiss, page(A + "#top"));
+    await w.send(soften(A + "#top"), POPUP);
     const d = w.store.guardianDismissals || {};
     d[keyA] === 1 && !(GCS in d) && Object.keys(d).length === 1
-      ? ok("a dismissal on a shared host is stored under that page's key, not the host")
+      ? ok("\"not a scam\" on a shared host is stored under that page's key, not the host")
       : bad("shared-host dismissal stored as " + JSON.stringify(d));
     (await state(w, A)) === "soft" && (await state(w, B)) === "none"
       ? ok("...it softens that page, and another bucket on the same host stays \"none\"")
       : bad("shared-host siteState: A=" + (await state(w, A)) + " B=" + (await state(w, B)));
 
     const home = makeWorker();
-    await home.send(dismiss, page("https://storage.googleapis.com/"));
-    !home.store.guardianDismissals && (home.store.mistakes || []).length === 1
-      ? ok("a dismissal on a shared homepage is logged but never remembered")
-      : bad("homepage dismissal stored: " + JSON.stringify(home.store.guardianDismissals));
+    const rh = await home.send(soften("https://storage.googleapis.com/"), POPUP);
+    rh.ok === false && rh.reason === "trusted-root" && !home.store.guardianDismissals
+      ? ok("a shared homepage cannot be softened (trusted-root)")
+      : bad("homepage softening: " + JSON.stringify(rh) + " " + JSON.stringify(home.store.guardianDismissals));
+
+    // Stored without the signed-link token, and still found with one.
+    const tok = makeWorker();
+    await tok.send(soften(A + "?X-Goog-Signature=secret"), POPUP);
+    const td = tok.store.guardianDismissals || {};
+    td[keyA] === 1 && !JSON.stringify(td).includes("secret") &&
+    (await state(tok, A + "?X-Goog-Signature=other&X-Goog-Date=2")) === "soft" &&
+    (await state(tok, A + "?version=2")) === "none"
+      ? ok("...a signed link's credentials are not stored, and the page is found with others; other queries stay apart")
+      : bad("token dismissal stored as " + JSON.stringify(td));
 
     // Whole-host entries left by earlier versions do not count on these hosts,
     // and page keys do not count on ordinary ones.
@@ -617,23 +782,77 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
     }
 
     // A fake sign-in frame's warning, when Chrome gives no tab address: the
-    // url stays "" rather than one the worker invented, the probe asks the
-    // top frame (which shows the relayed warning), and the answer fills it in.
-    w.setProbe(STILL_HERE("https://news.example/story#c"));
+    // url stays "" rather than one the worker invented, and the probe asks
+    // THAT frame's document first. It used to ask only the page around it,
+    // which cannot show the relayed warning when it is a trusted site (or one
+    // the person softened), so the mark went at the first advert reload while
+    // the frame was still warning.
+    const frameSender = (tabId) => ({ url: "https://evil-login.example/frame", frameId: 5,
+      documentId: "frame-doc", tab: { id: tabId }, id: "x" });
+    w.setProbe(async (tabId, msg, opts) =>
+      msg.type === "guardianStillHere" && opts && opts.frameId === 5 && opts.documentId === "frame-doc"
+        ? { flagged: true, href: "https://evil-login.example/frame" }
+        : msg.type === "guardianStillHere" ? { flagged: false, href: "https://trusted.example/" } : undefined);
     await w.send({ type: "scamDetected", source: "website", reason: "bitb", label: "x", credential: true },
-      { url: "https://evil-login.example/frame", frameId: 5, documentId: "frame-doc", tab: { id: 40 }, id: "x" });
+      frameSender(40));
     const f40 = w.session["flag:40"] || {};
-    f40.url === "" && !("documentId" in f40)
-      ? ok("a sub-frame flag with no tab address keeps url \"\" and no document")
+    f40.url === "" && f40.frameId === 5 && f40.documentId === "frame-doc" && f40.softenable === false
+      ? ok("a sub-frame flag keeps url \"\", names its frame and document, and is not softenable")
       : bad("sub-frame flag: " + JSON.stringify(f40));
     await w.updated(40, { status: "loading" });
     await w.updated(40, { status: "complete" });
-    const p40 = w.sent.filter((m) => m.tabId === 40).pop() || {};
+    const p40 = w.sent.filter((m) => m.tabId === 40 && m.msg.type === "guardianStillHere")[0] || {};
     const s40 = await w.flagOf(40);
-    s40.flagged === true && s40.url === "https://news.example/story" &&
-    p40.opts && p40.opts.frameId === 0 && !("documentId" in p40.opts)
-      ? ok("...a load in the page keeps it while the top frame still warns, and learns its address")
+    s40.flagged === true && s40.url === "" && p40.opts && p40.opts.frameId === 5 &&
+    p40.opts.documentId === "frame-doc"
+      ? ok("...an advert reload keeps it while that frame still warns, though the page around it does not")
       : bad("sub-frame flag after a load: " + JSON.stringify(s40) + " " + JSON.stringify(p40));
+
+    // The frame is gone, but the page around it shows the relayed warning: kept,
+    // and the page's address is learned from its answer.
+    w.setProbe(async (tabId, msg, opts) =>
+      msg.type !== "guardianStillHere" ? undefined
+        : opts && opts.frameId === 5 ? GONE()
+          : { flagged: true, href: "https://news.example/story#c" });
+    await w.send({ type: "scamDetected", source: "website", reason: "bitb", label: "x", credential: true },
+      frameSender(41));
+    await w.updated(41, { status: "complete" });
+    const s41 = await w.flagOf(41);
+    s41.flagged === true && s41.url === "https://news.example/story"
+      ? ok("...when the frame is gone, the page still showing the relayed warning keeps it")
+      : bad("relayed fallback: " + JSON.stringify(s41));
+    // Both gone or quiet: cleared.
+    w.setProbe(async (tabId, msg, opts) =>
+      msg.type !== "guardianStillHere" ? undefined
+        : opts && opts.frameId === 5 ? GONE() : { flagged: false, href: "https://news.example/" });
+    await w.send({ type: "scamDetected", source: "website", reason: "bitb", label: "x", credential: true },
+      frameSender(42));
+    await w.updated(42, { status: "complete" });
+    (await w.flagOf(42)).flagged === false
+      ? ok("...and with the frame gone and the page not warning, it is cleared")
+      : bad("a sub-frame flag outlived its frame");
+
+    // The page's own finding says whether the popup may offer "not a scam",
+    // and the page is asked again when the popup opens (a password box may
+    // have appeared since).
+    let liveConclusive = false;
+    w.setProbe(async (tabId, msg) =>
+      msg.type === "guardianStillHere" ? { flagged: true, href: scam, conclusive: liveConclusive } : undefined);
+    await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x", conclusive: false }, page(scam, 43));
+    await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x", conclusive: true }, page(scam, 44));
+    await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x" }, page(scam, 45));
+    (await w.flagOf(43)).softenable === true && (await w.flagOf(44)).softenable === false &&
+    (await w.flagOf(45)).softenable === false
+      ? ok("only a page's own, non-conclusive finding is softenable (missing means no)")
+      : bad("softenable: " + [43, 44, 45].map((t) => w.session["flag:" + t] && w.session["flag:" + t].softenable));
+    liveConclusive = true;
+    (await w.flagOf(43)).softenable === false
+      ? ok("...and not once the page asks for a password")
+      : bad("a page that now asks for a password is still offered softening");
+    w.setProbe(GONE);
+    (await w.flagOf(43)).softenable === false
+      ? ok("...and not when the page cannot be asked")
+      : bad("softenable without the page's answer");
 
     // An old answer does not overrule a newer warning.
     let release;
@@ -672,6 +891,42 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
     (await w.flagOf(61)).flagged === false
       ? ok("silencing with a tabId clears that tab's flag")
       : bad("silenceSite tab flag not cleared");
+
+    // The tab moved on while the popup was open: a decision about the old page
+    // must not take the mark off the new one.
+    const moved = "https://moved.example/next";
+    await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x" }, page(moved, 64));
+    await w.send({ type: "silenceSite", hostname: "named.example", url: "https://named.example/", tabId: 64 }, POPUP);
+    (await w.flagOf(64)).flagged === true
+      ? ok("a decision about another page leaves this tab's flag alone")
+      : bad("a decision about another page cleared the tab's flag");
+
+    const other = "https://other.example/page";
+    let steps = true;
+    w.setProbe(async (tabId, msg) =>
+      msg.type === "guardianSoftened" ? { softened: steps }
+        : msg.type === "guardianStillHere" ? { flagged: true, href: other, conclusive: false } : undefined);
+    await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x", conclusive: false }, page(other, 63));
+    const so = await w.send({ type: "softenSite", hostname: "other.example", url: other, tabId: 63 }, POPUP);
+    so.ok === true && !so.stillWarned && (await w.flagOf(63)).flagged === false
+      ? ok("\"not a scam\" in the popup clears the tab's flag once the page has stepped down")
+      : bad("softenSite tab flag: " + JSON.stringify(so));
+    steps = false; // the page now asks for a password, and refuses
+    await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x", conclusive: false }, page(other, 65));
+    const so2 = await w.send({ type: "softenSite", hostname: "other.example", url: other, tabId: 65 }, POPUP);
+    so2.ok === true && so2.stillWarned === true && (await w.flagOf(65)).flagged === true
+      ? ok("...and keeps it, saying so, when the page refuses to step down")
+      : bad("refused softening: " + JSON.stringify(so2));
+
+    // A page that has frozen its own thread never answers; the popup's
+    // question about the tab must still be answered, from the worker's note.
+    w.setProbe(async (tabId, msg) => (msg.type === "guardianStillHere" ? new Promise(() => {}) : undefined));
+    await w.send({ type: "scamDetected", source: "website", reason: "frozen", label: "x", conclusive: false }, page(other, 66));
+    const t0 = Date.now();
+    const fz = await w.flagOf(66);
+    fz.flagged === true && fz.reason === "frozen" && fz.softenable === false && Date.now() - t0 < 1500
+      ? ok("a frozen page still gets its red answer in the popup, promptly, with no softening offered")
+      : bad("frozen page: " + JSON.stringify(fz) + " after " + (Date.now() - t0) + " ms");
 
     const gcs = "https://storage.googleapis.com/";
     await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x" }, page(gcs, 62));

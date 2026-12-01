@@ -113,24 +113,52 @@
     return null;
   }
 
+  // Draw the warning above this email unless Guardian's own is already there.
+  //
+  // "Is my warning already here?" is answered from the element Guardian
+  // drew, held in this script's own memory - never by searching Gmail's
+  // page for the class name. That search covered the email body itself, so
+  // a scam email whose HTML carried <div class="guardian-banner"></div> was
+  // marked flagged and got no warning at all. The same planted-decoy hole
+  // was closed in page-scan.js in 1.2.0.
+  //
+  // Not after the person closed it, and at most GUARDIAN_EMAIL_RESTORES times
+  // per email: Gmail redraws a conversation often, and a fight over the same
+  // spot could freeze the tab.
+  const GUARDIAN_EMAIL_RESTORES = 10;
+  const restores = new WeakMap();
+  // Emails Guardian has warned about, so a sweep can notice a warning that
+  // was removed on its own (that changes nothing inside the email, so the
+  // change watch below never sees it). Dropped once the email leaves the page.
+  const warned = new Set();
+  function drawEmailWarning(bodyEl, reason) {
+    const mine = warnings.get(bodyEl);
+    if (mine && (mine.isConnected || mine.__guardianDismissed)) return;
+    if (!bodyEl.parentElement) return;
+    if (mine) {
+      const n = restores.get(bodyEl) || 0;
+      if (n >= GUARDIAN_EMAIL_RESTORES) return;
+      restores.set(bodyEl, n + 1);
+      if (mine.__guardianRelease) mine.__guardianRelease();
+    }
+    const banner = guardianBuildBanner(reason, "inline", { source: "email" });
+    banner.__guardianReason = reason;
+    bodyEl.parentElement.insertBefore(banner, bodyEl);
+    warnings.set(bodyEl, banner);
+    warned.add(bodyEl);
+  }
+
   function flagEmail(bodyEl, senderDomain, reason) {
+    // Warning first: it must never depend on the background worker. Drawn
+    // again when it has gone missing, even for an email already logged: the
+    // "already flagged" mark on Gmail's element used to be checked first, so
+    // a warning that Gmail (or anything else) removed never came back, even
+    // when a fresh scan of the same email found it was still a scam.
+    drawEmailWarning(bodyEl, reason);
+
+    // Logged once per email.
     if (bodyEl.getAttribute(FLAGGED_ATTR)) return;
     bodyEl.setAttribute(FLAGGED_ATTR, "1");
-
-    // Warning first: it must never depend on the background worker.
-    //
-    // "Is my warning already here?" is answered from the element Guardian
-    // drew, held in this script's own memory - never by searching Gmail's
-    // page for the class name. That search covered the email body itself, so
-    // a scam email whose HTML carried <div class="guardian-banner"></div> was
-    // marked flagged and got no warning at all. The same planted-decoy hole
-    // was closed in page-scan.js in 1.2.0.
-    const mine = warnings.get(bodyEl);
-    if (!(mine && mine.isConnected)) {
-      const banner = guardianBuildBanner(reason, "inline", { source: "email" });
-      bodyEl.parentElement.insertBefore(banner, bodyEl);
-      warnings.set(bodyEl, banner);
-    }
 
     // The history entry names where the email came from, never what it said.
     // It used to keep the subject line, and subjects carry private things -
@@ -159,7 +187,13 @@
     // return early whenever the attribute was present, so the comparison
     // below never ran and a changed body was in fact never looked at again.)
     const fingerprint = fingerprintOf(text);
-    if (fingerprints.get(bodyEl) === fingerprint) return;
+    if (fingerprints.get(bodyEl) === fingerprint) {
+      // Same email as last time. If Guardian warned about it and the warning
+      // has since been removed (not closed by the person), put it back.
+      const mine = warnings.get(bodyEl);
+      if (mine && mine.__guardianReason) drawEmailWarning(bodyEl, mine.__guardianReason);
+      return;
+    }
     fingerprints.set(bodyEl, fingerprint);
     bodyEl.setAttribute(SCANNED_ATTR, "1");
 
@@ -215,6 +249,16 @@
     // scanEmailBody compares it and returns at once when it has not.
     for (const el of changed) if (el.isConnected) scanEmailBody(el);
     changed.clear();
+    // Warnings removed without the person closing them: put back. No layout
+    // is read here, only Guardian's own references.
+    for (const el of warned) {
+      if (!el.isConnected) {
+        warned.delete(el);
+        continue;
+      }
+      const mine = warnings.get(el);
+      if (mine && mine.__guardianReason) drawEmailWarning(el, mine.__guardianReason);
+    }
   }
 
   // Gmail is a single-page app; watch for message bodies appearing, and for

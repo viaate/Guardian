@@ -361,8 +361,8 @@ const types = (w) => w.sent.map((m) => m && m.type);
       w.click(dismiss, true);
       await settle();
       const rm = w.sent.filter((m) => m && m.type === "reportMistake");
-      check(!banner.isConnected && rm.length === 1 && rm[0].remember === true,
-        "a real click dismisses the warning and asks the worker to remember it",
+      check(!banner.isConnected && rm.length === 1 && !("remember" in rm[0]),
+        "a real click closes the warning and only logs it (nothing to remember)",
         "a real click on dismiss did not work (" + JSON.stringify(rm) + ")");
       check(rm.every((m) => !m.strong),
         "the dismissal never asks for the strong, permanent silence",
@@ -449,6 +449,15 @@ const types = (w) => w.sent.map((m) => m && m.type);
     w.fireAt(undo, true);
     check(undone === 1, "a real click on the undo still works",
       "a real click on the advert cover's undo did nothing");
+    // The review: say what undo does. It puts the button back, and it also
+    // stops Guardian covering buttons on the whole site, which the person
+    // should be able to read before pressing it.
+    const titled = w.ctx.guardianBuildAdCover("evil.example", "decoy", () => {}, "downloads.example")
+      .querySelector(".guardian-adcover-undo");
+    check(/put it back/.test(titled.textContent) && titled.title.includes("downloads.example") &&
+        /stops covering buttons/.test(titled.title),
+      "the undo says it puts the button back, and that it stops covering buttons on this site",
+      "the undo reads " + JSON.stringify(titled.textContent) + " / " + JSON.stringify(titled.title));
 
     let closed = 0;
     const bar = w.ctx.guardianBuildCaution("caution_text", "", () => closed++);
@@ -635,14 +644,62 @@ const types = (w) => w.sent.map((m) => m && m.type);
       "a page that deleted its warning got the red mark cleared: " + JSON.stringify(a));
   }
   {
+    // The review: closing the warning on the page leaves the toolbar mark.
+    // The page can relabel that button or move it under the person's mouse;
+    // a lasting "this is fine" is said in the popup, and the mark goes when
+    // the person leaves the page.
     const w = world();
     await settle();
     w.click(w.banners()[0].querySelector(".guardian-btn-secondary"), true);
     await settle();
     const a = stillHere(w);
-    check(a.n === 1 && a.reply.flagged === false,
-      "once the PERSON dismisses the warning, it answers \"not flagged\"",
-      "a dismissed warning still answers " + JSON.stringify(a));
+    check(a.n === 1 && a.reply.flagged === true && w.banners().length === 0,
+      "after the PERSON closes the warning it still answers \"flagged\", so the toolbar mark stays",
+      "a dismissed warning answered " + JSON.stringify(a));
+  }
+
+  // --- 9b. which button was pressed is decided by the element, not its class
+  // A scam page swapped the class names on Guardian's two buttons, so a real
+  // click on "Close this page" ran "This is not a scam"; or it planted its own
+  // element with the dismiss class inside the warning (review audit).
+  {
+    const w = world();
+    await settle();
+    const banner = w.banners()[0];
+    const close = banner && banner.querySelector(".guardian-btn-primary");
+    const dismiss = banner && banner.querySelector(".guardian-btn-secondary");
+    if (!close || !dismiss) {
+      bad("setup: no warning with two buttons");
+    } else {
+      close.className = "guardian-btn-secondary";
+      dismiss.className = "guardian-btn-primary";
+      const before = w.sent.length;
+      w.click(close, true);
+      await settle();
+      const after = w.sent.slice(before).map((m) => m && m.type);
+      check(after.includes("closeTab") && !after.includes("reportMistake"),
+        "with the class names swapped, a real click on Close still closes the page",
+        "a class swap turned Close into a dismissal: " + JSON.stringify(after));
+    }
+  }
+  {
+    const w = world();
+    await settle();
+    const banner = w.banners()[0];
+    if (!banner) {
+      bad("setup: no warning");
+    } else {
+      const decoy = w.makeEl("div");
+      decoy.className = "guardian-btn-secondary";
+      banner.appendChild(decoy);
+      const before = w.sent.length;
+      w.click(decoy, true);
+      await settle();
+      const after = w.sent.slice(before).map((m) => m && m.type);
+      check(banner.isConnected && !after.includes("reportMistake") && !after.includes("closeTab"),
+        "a page's own element with the dismiss class, inside the warning, does nothing",
+        "a planted dismiss-class element acted: " + JSON.stringify(after));
+    }
   }
   for (const [what, opts, want] of [
     ["an ordinary page", { hostname: "news-example.test", text: "Tomatoes grow best in full sun." }, false],
@@ -658,12 +715,15 @@ const types = (w) => w.sent.map((m) => m && m.type);
       what + " answered " + JSON.stringify(a) + ", want flagged " + want);
   }
   {
+    // The worker addresses this question to one frame and document. A fake
+    // sign-in frame that raised the warning answers for itself, so the mark
+    // is not lost when the page around it cannot show the relayed warning.
     const w = world({ hostname: "evil-login.top", sub: true, ancestors: ["https://news-example.test"] });
     await settle();
     const a = stillHere(w);
-    check(a.n === 0 && !a.keptOpen,
-      "a sub-frame never answers for the page",
-      "a sub-frame answered the worker's question: " + JSON.stringify(a));
+    check(a.n === 1 && !a.keptOpen && a.reply.href === w.ctx.location.href,
+      "a sub-frame answers for its own document when asked",
+      "a sub-frame's answer: " + JSON.stringify(a));
   }
 
   // --- 10. a frame that may not warn never tells the popup "scam" -----------
@@ -709,9 +769,9 @@ const types = (w) => w.sent.map((m) => m && m.type);
       w.click(b.querySelector(".guardian-btn-secondary"), true);
       await settle();
       const rm = w.sent.slice(before).filter((m) => m && m.type === "reportMistake");
-      check(rm.length === 1 && rm[0].remember === false && rm[0].hostname === "news-example.test" &&
+      check(rm.length === 1 && !rm[0].remember && rm[0].hostname === "news-example.test" &&
           rm[0].source === "website",
-        "dismissing a relayed warning records no dismissal, but still names the top site",
+        "dismissing a relayed warning only logs it, naming the top site",
         "dismissing a relayed warning sent " + JSON.stringify(rm));
     }
   }
@@ -744,8 +804,8 @@ const types = (w) => w.sent.map((m) => m && m.type);
       w.click(b[0].querySelector(".guardian-btn-secondary"), true);
       await settle();
       const rm = w.sent.slice(before).filter((m) => m && m.type === "reportMistake");
-      check(rm.length === 1 && rm[0].remember === true && rm[0].hostname === "listed-site.test",
-        "dismissing it is remembered for this site",
+      check(rm.length === 1 && !rm[0].remember && rm[0].hostname === "listed-site.test",
+        "dismissing it is logged for this site, and remembers nothing",
         "dismissing the taken-over warning sent " + JSON.stringify(rm));
     }
   }
@@ -766,6 +826,75 @@ const types = (w) => w.sent.map((m) => m && m.type);
               : "control: a scam email gets Guardian's inline warning",
         (decoy ? "a planted .guardian-banner in the email" : "a scam email") +
           " got " + mine.length + " Guardian warnings");
+    }
+  }
+
+  // --- 12b. the person's own report is never softened from the popup --------
+  // A page the person reported could rewrite its own address, so the popup no
+  // longer recognised it as reported, and be offered "This page is not a
+  // scam". Judged from the warning on screen instead.
+  for (const [source, want, text] of [
+    ["you", true, "Tomatoes grow best in full sun."],
+    ["feed", false, "Tomatoes grow best in full sun."],
+    // The page's own text flags it before the worker's answer arrives, so
+    // the "you reported it" answer finds a warning already up.
+    ["you", true, undefined]
+  ]) {
+    const w = world({ hostname: "listed-site.test", text, checkUrl: { blocked: true, source } });
+    await settle();
+    const det = w.sent.filter((m) => m && m.type === "scamDetected").pop() || {};
+    let still = null, soft = null;
+    for (const fn of w.onMessage) fn({ type: "guardianStillHere" }, {}, (r) => { still = still || r; });
+    for (const fn of w.onMessage) fn({ type: "guardianSoftened" }, {}, (r) => { soft = soft || r; });
+    await settle();
+    // (When the page's own text flagged it first, that first detection went out
+    // before the report's answer; the popup asks the page again, which is what
+    // the live answer below is for.)
+    check((text === undefined || det.conclusive === want) && still && still.conclusive === want &&
+        soft && soft.softened === !want && (w.banners().length === 1) === want,
+      (source === "you" ? "a page the person reported" : "a feed-listed page") +
+        (text === undefined ? ", whose own text flagged it first," : "") +
+        (want ? " is never softenable, and refuses to step down" : " is softenable, and steps down"),
+      source + ": detected " + JSON.stringify(det.conclusive) + ", still " + JSON.stringify(still) +
+        ", softened " + JSON.stringify(soft) + ", banners " + w.banners().length);
+  }
+
+  // --- 13. an email warning that goes missing comes back ---------------------
+  // The "already flagged" mark on Gmail's element used to be checked first,
+  // so a warning that was removed never came back, even when a fresh scan of
+  // the same email found it was still a scam (review audit).
+  {
+    const MAIL = "Your Microsoft account has been suspended. Your computer is infected with a virus. " +
+      "Call Microsoft support now on 1-800-555-0142 and buy gift cards to pay the technician.";
+    const mineOf = (w) => w.mailBody.parentNode.children.filter((c) =>
+      c.classList.contains("guardian-banner") && c.attrs.role === "alert");
+    const w = world({ gmail: true, hostname: "mail.google.com", href: "https://mail.google.com/mail/u/0/#inbox/x",
+      text: "", mail: MAIL });
+    await settle();
+    const first = mineOf(w)[0];
+    if (!first) {
+      bad("setup: the scam email was not warned about");
+    } else {
+      first.remove();
+      await settle();
+      const logged = w.sent.filter((m) => m && m.type === "scamDetected").length;
+      check(mineOf(w).length === 1 && logged === 1,
+        "a removed email warning is put back, and the email is not logged twice",
+        "after removal: " + mineOf(w).length + " warnings, logged " + logged + " times");
+      w.mailBody._text = MAIL + " Reply today.";
+      w.mailBody.appendChild(w.makeEl("span")); // the email's contents change
+      await settle();
+      check(mineOf(w).length === 1,
+        "...still exactly one warning after the email is re-read",
+        "after a re-read: " + mineOf(w).length + " warnings");
+      const cur = mineOf(w)[0];
+      w.click(cur.querySelector(".guardian-btn-secondary"), true);
+      await settle();
+      w.mailBody.appendChild(w.makeEl("span"));
+      await settle();
+      check(mineOf(w).length === 0,
+        "once the PERSON closes it, it stays closed",
+        "a closed email warning came back: " + mineOf(w).length);
     }
   }
 

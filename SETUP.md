@@ -41,7 +41,7 @@ Everything here uses ordinary websites. You will not visit anything harmful.
 - **The question it asks before remote control.** Go to `teamviewer.com`.
   Guardian asks whether someone on the phone told you to install it, because
   that is how scammers most often take over a computer. Choose **No one told
-  me to open this, continue** and it will not ask again on that site today.
+  me to open this, continue** and it will not ask again on that site while that tab stays open.
 - **A full warning, then undo it.** Open any article on a news website,
   click the Guardian shield and choose **Report this page as a scam**.
   Reload the page: Guardian covers it with its red warning, and the shield
@@ -57,8 +57,11 @@ real problem.
 ## If Guardian warns you
 
 - **Close this page** is always the safe choice.
-- **This is not a scam, show me the page** hides the warning. Next time you visit that site,
-  Guardian shows a small reminder at the top instead of the big warning.
+- **This is not a scam, show me the page** closes the warning for now. The red **!**
+  on the shield stays until you leave the page, and Guardian warns again next time.
+- If Guardian keeps warning on a website you know is fine, click the shield and
+  choose **This website is not a scam**. Guardian names the website and asks you
+  to confirm, then shows only a small reminder there.
 - To stop even the reminders on one website, click the shield and choose
   **Stop the reminders on this website**. Guardian asks you to confirm first.
 

@@ -62,9 +62,9 @@ worse off than one who does not have it.
   can see Guardian's warning and dispatch synthetic events at it. Until 1.2.0
   that was enough to dismiss a warning and record the dismissal with no real
   click (item 12 below). Every Guardian control now ignores events that are
-  not `isTrusted`, the worker checks which frame and which site a dismissal
-  came from, and the decisions that last (silencing a site, withdrawing a
-  report) can only be made in the popup, which no web page can reach.
+  not `isTrusted`, a dismissal on the page is only logged, and every decision
+  that lasts (softening or silencing a site, withdrawing a report) can only be
+  made in the popup, which no web page can reach.
 
 ## Permissions and why
 
@@ -156,7 +156,12 @@ defined in the context that calls it.
    unknown. Since 1.2.0 a check the model did not answer is shown as its own
    state ("No warning signs found", with a note that the full check did not
    finish), never as the all-clear, and a model "safe" can no longer override
-   a rules score in the caution band.
+   a rules score in the caution band. On the page itself a "safe" never takes
+   the caution strip down: in 1.2.0 as first published it still could, when
+   the score it had been asked about was low, and the answer arrives seconds
+   later about a page that may have changed since. A page that looked mild
+   when asked and then showed its real content lost its new caution to the
+   old "safe", and could not get one back on that visit.
 4. **Warnings are drawn inside the page, after it loads.** Guardian does not
    block network requests, inspect downloads, or remove anything, and the
    warning lives in a document the site controls. A page can act before it is
@@ -169,14 +174,23 @@ defined in the context that calls it.
      times), and sets a red badge on its toolbar button for that tab, which no
      page can touch. Opening the popup on that tab shows the warning there too.
    - Its buttons accepted synthetic clicks (item 12).
+   - Found after 1.2.0 by a check of every review ask against the code:
+     which of the two buttons had been pressed was decided by class name, so a
+     page could swap the names on Guardian's own buttons and a real click on
+     "Close this page" ran "This is not a scam" (or plant its own element with
+     the dismiss class inside the warning). It is now decided by the element
+     itself.
 
    A page can still hide the warning with its own CSS or draw over it; the
-   toolbar badge is the part it cannot reach. The badge is kept while the
-   page's own warning is still up: when Chrome reports the tab loading or its
-   address changing, the worker asks that exact page whether its warning is
-   still showing, so an advert reloading or the page rewriting its own address
+   toolbar badge is the part it cannot reach. The badge stays for as long as
+   that document is the one Guardian found to be a scam: when Chrome reports
+   the tab loading or its address changing, the worker asks that exact
+   document, so an advert reloading or the page rewriting its own address
    keeps it, and a real navigation, or a page Guardian cannot run on, clears
-   it. A page can also register its own click listener before Guardian loads
+   it. The person closing the warning on the page does not clear it either
+   (item 12): only leaving the page, or a decision in the popup. A warning
+   raised by a fake sign-in frame is asked of that frame, so the badge
+   survives on a trusted page that cannot show the relayed warning itself. A page can also register its own click listener before Guardian loads
    and swallow real clicks on the warning's buttons, including "Close this
    page"; the warning stays up, but its exit is dead. That is older than 1.2.0
    and not fixed. It is a warning layer, not antivirus.
@@ -238,28 +252,80 @@ defined in the context that calls it.
     example did not reproduce.) Telling narrative from a scam page needs
     third-person detection ("she called", "my mother"), and testimonial-style
     scam pages use exactly that voice, so the obvious fix would cost real
-    detection. Left as a known false positive; one dismissal softens it to
-    the calm strip on later visits.
+    detection. Left as a known false positive; "This website is not a scam"
+    in the popup softens it to the calm strip on later visits.
 
 12. **Dismissing from inside the page.** Until 1.2.0 a page's own script could
     click Guardian's dismiss button. The warning vanished before it was read,
     the person's own report of that site was withdrawn, and two automatic page
     loads silenced Guardian on that site for good, with no real click at all.
-    Now every Guardian control ignores synthetic events; the worker records a
-    dismissal only from the top frame of the same site; a dismissal on the
-    page can only soften the warning to the calm strip, never silence it, and
-    never touches the person's reports; and silencing a site or withdrawing a
-    report can only be done in the popup, with confirmation. What remains: a
-    page can still trick a person into a real click on the dismiss button
-    (clickjacking). At worst that softens the warning to the calm strip on
-    that one site. Pages asking for a password are never softened.
+    Now every Guardian control ignores synthetic events, and "This is not a
+    scam, show me the page" on the warning only closes it: it logs the
+    mistake and changes nothing lasting, neither how Guardian treats the site
+    next time nor the red badge on the toolbar button. Any lasting change is
+    made in the popup, which names the site it affects and cannot be reached
+    by a page: "This website is not a scam" (the calm strip instead of the
+    full warning from then on) and "Stop the reminders" (silence), both of
+    which ask first, and "This is not a scam after all", which withdraws the
+    person's own report. The popup acts on the page it described: if the tab
+    has moved on by the time the person answers, nothing is decided. This is
+    what the review asked for.
+
+    1.2.0 as first published still let the in-page button soften the next
+    warning on that site. With the button-swap above, a page could get that
+    from a person pressing "Close this page", and the softening also outlived
+    the person's own report: the next visit showed only the small reminder
+    while the popup said "You reported this site". All of that is gone. What
+    remains: a page can still trick a person into a real click on that button
+    (clickjacking), or relabel it, and close its own warning that way. The
+    badge stays, and nothing about the site changes.
+
+    The price is a real one: someone who meets a false alarm sees the full
+    warning again on every visit until they say otherwise in the popup. The
+    popup offers that choice right on the warned page, including a page a
+    threat feed lists (feeds have false positives too), and saying yes turns
+    the warning on screen into the reminder at once. It is not offered on a
+    page asking for a password, which is never softened, nor on a page the
+    person reported (they withdraw the report instead), nor for a warning
+    raised by a fake sign-in frame inside a page, which is not about the page.
+    The red mark goes only once the page has stepped down; a page that
+    put up a password box in the meantime keeps its full warning and its
+    mark, and the popup says so.
 
     On a website many people share (a cloud-storage bucket, a paste site) or
-    a big trusted one, "that one site" is one page: a dismissal, like a
-    report, is stored under the page's exact address. Until the second
-    review round it was stored under the hostname, so one "This is not a
-    scam" on storage.googleapis.com quieted a listed phishing page in every
-    other bucket.
+    a big trusted one, "that one site" is one page: a decision, like a
+    report, is stored under the page's address. Until the second review
+    round it was stored under the hostname, so one "This is not a scam" on
+    storage.googleapis.com quieted a listed phishing page in every other
+    bucket. The stored address leaves out only query parameters that never
+    say which page it is: share and campaign tags (?usp=sf_link, which
+    Google adds to shared form links; utm_ and click identifiers), a Google
+    Form's pre-filled answers, a signed storage link's credentials, and the
+    parameters named for the visitor's own email address (email,
+    login_hint and the like). So a victim's pre-filled address or a
+    signature is not kept on the computer, and the same page reached with a
+    share tag is still the reported page. Everything else in the query
+    stays and must match: on forms.office.com/Pages/ResponsePage.aspx?id=...
+    the query is the only thing that names the form, and on
+    paypal.com/donate?business=... the charity's own email address is. Two
+    broader first versions of this rule were caught by review before
+    release: one dropped the query whenever the path had two segments (one
+    reported Microsoft Form warned on every one), and one dropped any
+    parameter whose value was an email address (one fake donation page
+    warned on every PayPal donate page). Feed entries on trusted sites are
+    matched the same way. A phisher who adds some other parameter of their
+    own still gets past an exact entry. The trailing dot of a fully qualified name (docs.google.com.)
+    is the same site for every report, feed entry and decision, including
+    ones stored with the dot by earlier versions; a report used to keep the
+    spelling it was made on, and the dotted spelling of a trusted site was
+    trusted and not scanned.
+
+    Reports made by versions before 1.2.0 on a trusted or shared site were
+    saved as the whole site's name. They are not honoured there (they would
+    warn on every page of Google), and 1.2.0 ignored them without a word;
+    the popup now says so on that site and points to the Report button. A
+    softening that the in-page button wrote on a site the person had
+    reported is removed when Guardian is updated.
 
 13. **The URLhaus key ships inside the package.** Anyone who unzips Guardian
     can read it. It is free and read-only and abuse.ch can revoke it, but one
@@ -350,14 +416,16 @@ was changed. What it found, and what 1.2.0 does about it:
 | Finding | 1.2.0 | Checked by |
 |---|---|---|
 | URLhaus answers 410; the malware list was silently empty | keyed export, real error recorded, status in the popup, 14-day limit on stale data | `check-feeds.js` |
-| A page could plant or delete the warning element | tracks its own element, puts it back, toolbar badge, popup shows the warning | `check-page-trust.js`, `check-trust.js` |
-| A page could dismiss the warning and change protection | trusted clicks only, frame and site checked, lasting changes only in the popup, reports never touched by a dismissal | `check-page-trust.js`, `check-trust.js` |
-| Green answer when the AI check never finished; AI "safe" overriding caution | its own answer; caution kept | `check-popup-verdicts.js` |
-| Personal reports and exact feed entries ignored on trusted sites | checked first, scoped to the one page | `check-trust.js`, `check-page-trust.js`, `check-popup-verdicts.js` |
+| A page could plant or delete the warning element | tracks its own element and buttons, puts it back (in Gmail too), toolbar badge kept until the person leaves the page, popup shows the warning | `check-page-trust.js`, `check-trust.js`, `check-e2e.js` |
+| A page could dismiss the warning and change protection | trusted clicks only; the in-page button only closes the warning; every lasting change ("This website is not a scam", silence, withdrawing a report) is made in the popup, naming the site | `check-page-trust.js`, `check-trust.js`, `check-e2e.js` |
+| Green answer when the AI check never finished; AI "safe" overriding caution | its own answer; caution kept in the popup and on the page; the green answer says it covers only this page | `check-popup-verdicts.js`, `check-e2e.js` |
+| Personal reports and exact feed entries ignored on trusted sites | checked first, scoped to the one page, found with a query added or a trailing dot | `check-trust.js`, `check-page-trust.js`, `check-popup-verdicts.js`, `check-e2e.js` |
 | "Report to Google" sends the full address while the footer promised otherwise | query and fragment removed, address shown first, footer corrected | `check-popup-verdicts.js` |
 | Email subjects in local history; email text in a Gmail page attribute | removed | `check-email-corpus.js` |
 | Scam emails missed | four new patterns behind a paired corpus gate | `check-email-corpus.js` |
-| Close below the visible area at 200% zoom | the buttons stay at the bottom of the warning | `check-page-trust.js` |
+| Close below the visible area at 200% zoom | the buttons stay at the bottom of the warning; checked live in Chrome at 100, 150, 200 and 300% in the review's 672 by 402 window | `check-page-trust.js`, `test-pages/zoom-warning.html` |
+| A caution on a password page over http named no risk | it says the password would travel over an unencrypted connection, and stays after an AI "safe" | `check-e2e.js` |
+| The download cover did not say what undo does | the undo says it puts the button back, and that it stops covering buttons on this site | `check-page-trust.js` |
 | Unused `openphish.com` permission | removed | `manifest.json` |
 | This file wrong about URLhaus, the permissions table and item 11 | corrected | |
 
@@ -373,7 +441,25 @@ into display names (item 14). All are fixed and pinned by tests;
 `test-pages/check-e2e.js` runs the real worker, page and popup against each
 other, because that is where most of these lived.
 
+After 1.2.0 was merged, every ask in the review (about sixty, counting the
+appendix) was checked against the code again, assuming each was not fixed
+until a test or a live check showed otherwise. That found the button swap
+(item 4), the in-page softening the review had asked to remove (item 12),
+the AI "safe" race (item 3), a query or a trailing dot hiding a reported or
+listed page on a trusted site, the toolbar mark of a fake sign-in frame
+lost on a trusted page, a Gmail warning that never came back once removed,
+and reports from older versions ignored without a word. All are fixed and
+pinned by tests that fail on the old code.
+
 Not changed: there is still no Chrome Web Store listing (publishing needs the
 project's own developer account); the list-distribution server (item 13); and
 there has been no session with older adults yet (item 7). The review
-recommends that session as the next step, and this file agrees.
+recommends that session as the next step, and this file agrees. Also still
+open from the review: the popup does not say whether the on-device AI works on
+this computer, and pilot testers have no button to share Guardian's status;
+the setup guide has no pictures; nobody has listened to the warnings with a
+screen reader; the two-page test of a look-alike address that redirects at
+once, the check of real download sites, and the network capture have not been
+repeated on 1.2.0. "This was the real download" on a covered button still
+switches the download shield off for that whole site from inside the page;
+it now says so before it is pressed, and the scam warnings are not affected.
