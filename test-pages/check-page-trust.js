@@ -61,6 +61,7 @@ function world(opts) {
   const hostname = opts.hostname || "scam-example.top";
   const href = opts.href || "https://" + hostname + "/forms/d/e/1FAIpQ/viewform";
   const sent = []; // every message a content script sent to the worker
+  const held = []; // checkUrl replies held back by opts.holdCheckUrl until release()
   const onMessage = []; // chrome.runtime.onMessage listeners
   const winListeners = []; // window.addEventListener, with capture flag
   const observers = []; // every MutationObserver created
@@ -229,7 +230,8 @@ function world(opts) {
         sendMessage(m, cb) {
           sent.push(m);
           const reply = m && m.type === "checkUrl" ? (opts.checkUrl || { blocked: false }) : undefined;
-          if (cb) setImmediate(() => cb(reply));
+          if (cb && m && m.type === "checkUrl" && opts.holdCheckUrl) held.push(() => cb(reply));
+          else if (cb) setImmediate(() => cb(reply));
           return Promise.resolve(reply);
         },
         onMessage: { addListener(fn) { onMessage.push(fn); } },
@@ -301,7 +303,8 @@ function world(opts) {
   const banners = () =>
     root.querySelectorAll(".guardian-banner").filter((b) => b.attrs.role === "dialog");
 
-  return { ctx, sent, onMessage, winListeners, observed, root, body, mailBody, makeEl, click, fireAt, banners };
+  const release = () => { while (held.length) held.shift()(); };
+  return { ctx, sent, onMessage, winListeners, observed, root, body, mailBody, makeEl, click, fireAt, banners, release };
 }
 
 // The content script awaits a storage read, and the worker's replies and the
@@ -710,6 +713,40 @@ const types = (w) => w.sent.map((m) => m && m.type);
           rm[0].source === "website",
         "dismissing a relayed warning records no dismissal, but still names the top site",
         "dismissing a relayed warning sent " + JSON.stringify(rm));
+    }
+  }
+
+  // --- 11b. this site's own finding takes over a relayed warning -----------
+  // The worker's relay can arrive before this page's own feed lookup returns.
+  // It used to swallow it: the banner kept the sub-frame's reason, this site's
+  // own detection was never reported, and dismissing was not remembered for
+  // this site even though the warning was now about it.
+  {
+    const w = world({
+      hostname: "listed-site.test", text: "Tomatoes grow best in full sun.",
+      checkUrl: { blocked: true, source: "feed" }, holdCheckUrl: true
+    });
+    await settle();
+    for (const fn of w.onMessage) fn({ type: "guardianShowOverlay", reason: "fake login" }, {}, () => {});
+    await settle();
+    const own = () => w.sent.filter((m) => m && m.type === "scamDetected").length;
+    check(w.banners().length === 1 && own() === 0, "the relayed warning is drawn first",
+      "setup: expected one relayed banner and no report yet");
+    w.release(); // now this page's own feed hit arrives
+    await settle();
+    const b = w.banners();
+    check(b.length === 1, "still exactly one warning after this page's own finding",
+      "found " + b.length + " warnings after the takeover");
+    check(own() === 1, "this site's own detection is reported once it arrives",
+      "this site's own feed hit was swallowed by the relay (" + own() + " reports)");
+    if (b[0]) {
+      const before = w.sent.length;
+      w.click(b[0].querySelector(".guardian-btn-secondary"), true);
+      await settle();
+      const rm = w.sent.slice(before).filter((m) => m && m.type === "reportMistake");
+      check(rm.length === 1 && rm[0].remember === true && rm[0].hostname === "listed-site.test",
+        "dismissing it is remembered for this site",
+        "dismissing the taken-over warning sent " + JSON.stringify(rm));
     }
   }
 

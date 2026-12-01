@@ -491,7 +491,35 @@
   }
 
   function flag(reason, opts) {
-    if (flagged) return;
+    if (flagged) {
+      // A warning relayed from a sub-frame can arrive before this page's own
+      // finding (the feed lookup is a round trip to the worker). It used to
+      // swallow it: the banner kept the sub-frame's reason, this site's own
+      // detection was never reported, and dismissing the banner was not
+      // remembered for this site although the warning was now about it. This
+      // page's own finding takes the banner over - unless the person has
+      // already closed it.
+      if (bannerOpts && bannerOpts.relayed && bannerEl && !bannerEl.__guardianDismissed &&
+          canEscalate(opts && opts.listed)) {
+        bannerReason = reason;
+        bannerOpts = opts || {};
+        if (isShowing(bannerEl)) {
+          const relayed = bannerEl;
+          drawBanner(); // the new one first, so the restore watcher sees no gap
+          guardianOwnMutation = true;
+          relayed.remove();
+          guardianOwnMutation = false;
+        }
+        guardianSafeSend({
+          type: "scamDetected",
+          source: "website",
+          label: hostname || "local file",
+          reason,
+          credential: hasEscalationCredential()
+        });
+      }
+      return;
+    }
     // An advert creative that reads as a scam is silent: no banner, no desktop
     // notification, no entry in the "scams blocked" count. Reporting it would
     // be a false positive of its own (the notification names a legitimate site
