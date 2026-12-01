@@ -66,6 +66,79 @@
   gap: 22px;
 }
 
+/* The way out stays on screen. At 200% zoom in a small window (672x402,
+   so about 336x201 in CSS pixels) the full-page warning is taller than the
+   window, and "Close this page" started below the bottom edge: a frightened
+   person saw a red screen with no button on it. The buttons now stick to the
+   bottom of the warning's own scroll area while the text scrolls underneath
+   them, on a background the same colour as the warning.
+
+   The warning's own bottom padding is moved onto the footer, and the bar
+   sticks at bottom: 0. Browsers measure a sticky offset from inside the
+   scroll area's padding, so with 40px of padding left on the warning the bar
+   would hover 40px above the edge and the text scrolling under it would
+   reappear in the gap below. With the padding gone the bar meets the edge
+   whichever way a browser measures it, and at normal sizes the warning looks
+   exactly as before (the footer's margin replaces the padding).
+
+   Full-page warnings only (:not(.guardian-inline)). The email banner sits in
+   Gmail's own scrolling list, where a sticky bar would float over other
+   messages. */
+.guardian-banner:not(.guardian-inline) {
+  padding-bottom: 0;
+}
+.guardian-banner:not(.guardian-inline) .guardian-banner-footer {
+  margin-bottom: 40px;
+}
+.guardian-banner:not(.guardian-inline) .guardian-banner-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  align-self: stretch; /* full width of the text column, so no words peek out */
+  padding: 14px 0 16px;
+  background: #b3261e;
+}
+.guardian-banner.guardian-remote .guardian-banner-actions {
+  background: #a86200;
+}
+/* When a button gets keyboard focus, the browser scrolls it into view with
+   some room around it instead of hard against the edge. */
+.guardian-banner:not(.guardian-inline) .guardian-banner-actions button {
+  scroll-margin: 24px;
+}
+
+/* A short window (or a large zoom) has no room for the giant sizes. Shrink
+   the padding and the buttons so the text above them still gets space. */
+@media (max-height: 480px) {
+  .guardian-banner:not(.guardian-inline) {
+    padding: 16px 16px 0;
+  }
+  .guardian-banner:not(.guardian-inline) .guardian-banner-footer {
+    margin-top: 16px;
+    margin-bottom: 16px;
+  }
+  .guardian-banner:not(.guardian-inline) .guardian-banner-icon {
+    font-size: 48px;
+    margin-bottom: 8px;
+  }
+  .guardian-banner:not(.guardian-inline) .guardian-banner-heading {
+    font-size: 30px;
+    margin-bottom: 10px;
+  }
+  .guardian-banner:not(.guardian-inline) .guardian-banner-text {
+    font-size: 20px;
+    margin-bottom: 16px;
+  }
+  .guardian-banner:not(.guardian-inline) .guardian-banner-actions {
+    gap: 10px;
+    padding: 10px 0;
+  }
+  .guardian-banner:not(.guardian-inline) .guardian-btn-primary {
+    font-size: 22px;
+    padding: 12px 30px;
+  }
+}
+
 .guardian-banner button {
   font-family: inherit;
   cursor: pointer;

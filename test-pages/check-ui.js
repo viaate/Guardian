@@ -21,12 +21,30 @@ let fails = 0;
 const bad = (m) => { fails++; console.log("FAIL: " + m); };
 
 // --- the popup's single action button ---------------------------------------
-const buttons = (html.match(/<button/g) || []).length;
-if (buttons !== 2) bad("expected 2 buttons (the check + one action), found " + buttons);
+// Changed in 1.2.0: the softened state ("one dismissal") now has a second,
+// deliberately different control - "Stop the reminders", with a yes/no
+// confirmation - because going fully quiet moved OFF the page, where a scam
+// page's own script could press it. Those three buttons are hidden until that
+// one state, and are excluded here; the rule this guards (never two buttons
+// that mean the same thing) still holds for everything else.
+const SOFT_ONLY = ["silence-btn", "silence-yes", "silence-no"];
+const everyButton = html.match(/<button[^>]*>/g) || [];
+const always = everyButton.filter((b) => !SOFT_ONLY.some((id) => b.includes('id="' + id + '"')));
+if (always.length !== 2) bad("expected 2 buttons (the check + one action), found " + always.length);
+if (everyButton.length !== 2 + SOFT_ONLY.length) bad("an unexpected extra button: " + everyButton.length);
+if (!/<button id="silence-btn"[^>]*\bhidden\b/.test(html)) bad("the silence button is not hidden by default");
+if (!/<div id="silence-confirm"[^>]*\bhidden\b/.test(html)) bad("the silence confirmation is not hidden by default");
 if (html.includes("quiet-undo")) bad("a second action button is back");
+// Only the soft state may reveal it (check-popup-verdicts.js runs this).
+if ((js.match(/silenceBtn\.hidden = false/g) || []).length !== 2) {
+  bad("the silence button is revealed somewhere other than the soft state and its 'No'");
+}
 
 for (const [name, frag] of [
   ["state helper", "async function guardianSiteState"],
+  ["state comes from the worker", 'type: "siteState"'],
+  ["soft state", "popup_soft_here"],
+  ["silencing asks the worker", 'type: "silenceSite"'],
   ["quiet label", "popup_quiet_undo"],
   ["reported label", "popup_report_undo"],
   ["neutral label", 'guardianT("popup_report")'],
@@ -48,8 +66,14 @@ const handler = js.slice(js.indexOf("checkBtn.addEventListener"), js.indexOf("//
 if (!handler.includes("const direct = await guardianCollectDirect")) bad("does not read the page directly");
 // In the MAIN flow (after the trusted-host branch, which legitimately asks the
 // page first) the direct read must come before the content-script question.
-const mainFlow = handler.slice(handler.indexOf("// Reported-scam blocklist."));
-if (mainFlow.indexOf("guardianCollectDirect") > mainFlow.indexOf("guardianAskPage")) {
+// Changed in round 3: the direct read now happens BEFORE the blocklist check
+// (whether the page asks for a password decides whether even a listed page
+// may be answered "quiet"), so slicing from "// Reported-scam blocklist." no
+// longer contained the read at all and this check passed without testing
+// anything. It is measured from the start of the main flow instead.
+const mainFlow = handler.slice(handler.indexOf("const quietState"));
+if (mainFlow.indexOf("guardianCollectDirect") < 0 ||
+    mainFlow.indexOf("guardianCollectDirect") > mainFlow.indexOf("guardianAskPage")) {
   bad("asks the content script before reading the page");
 }
 if (!handler.includes("} catch (e) {")) bad("no outer catch: an error leaves the button spinning");
@@ -59,10 +83,26 @@ if (!js.includes("const WARNINGS = new Set")) bad("the quiet state is not limite
 
 // A trusted host must still be asked about before being called safe: Gmail is
 // on the trusted list and the open message is the whole question.
-const allowBranch = handler.slice(handler.indexOf("guardianIsAllowlisted(host)"));
-if (!allowBranch.slice(0, 400).includes("guardianAskPage")) {
+// Changed in 1.2.0: the branch now asks the worker about the person's own
+// page-scoped report first, so it is longer than the fixed 400 characters this
+// used to look at. It is measured up to the end of the branch instead.
+const allowStart = handler.indexOf("guardianIsAllowlisted(host)");
+const allowBranch = handler.slice(allowStart, handler.indexOf("const quietState", allowStart));
+if (!allowBranch.includes("guardianAskPage")) {
   bad("a trusted host answers OK without looking at the page");
 }
+if (allowBranch.indexOf('type: "checkUrl"') < 0 ||
+    allowBranch.indexOf('type: "checkUrl"') > allowBranch.indexOf('showAnswer("ok")')) {
+  bad("a trusted host answers OK without asking about the person's own report");
+}
+// An AI "safe" must never outrank the rules' own warning signs (F4).
+const tail = handler.slice(handler.indexOf("result.score >= 4"));
+if (handler.indexOf("result.score >= 4") < 0 ||
+    tail.indexOf('verdict("careful")') < 0 ||
+    handler.indexOf('ai.verdict === "safe") return showAnswer("ok")') < handler.indexOf("result.score >= 4")) {
+  bad("an AI 'safe' can still override a rules score of 4 or more");
+}
+if (!handler.includes('showAnswer("partial")')) bad("an unfinished check can still answer green");
 
 // guardianAskPage must never hang or throw
 const ask = js.slice(js.indexOf("function guardianAskPage"), js.indexOf("async function guardianCollectDirect"));
@@ -91,6 +131,10 @@ for (const m of js.match(/guardianT\(\s*"([a-z0-9_]+)"/g) || []) {
   const k = m.match(/"([a-z0-9_]+)"/)[1];
   if (!k.endsWith("_") && !(k in ctx.EN)) bad("popup uses a missing string: " + k);
 }
+
+// The popup shows page-derived text (hosts, addresses, warning reasons). It
+// must only ever go in as text.
+if (/\.innerHTML\s*=/.test(js)) bad("the popup writes innerHTML");
 
 // Per-press state must be cleared, or one page's findings appear under the
 // next page's answer.

@@ -80,6 +80,84 @@ const GUARDIAN_PHRASES = {
     ]
   },
 
+  // "We detected a virus on your computer" as it arrives by EMAIL. Not in
+  // techSupport, on purpose: techSupport is scored on every web page and earns
+  // +3 next to any toll-free number, and these exact words are also what a
+  // real technician writes after a remote session ("we detected a virus on
+  // your computer and removed it ... call us at 1-800-..."), what an ISP's
+  // security notice says, and what a PC repair shop's page says ("if Windows
+  // Defender has detected a virus on your computer, bring it in"). In
+  // techSupport each of those reached 7: the full warning.
+  //
+  // Here the claim earns no toll-free bonus and is not scored on web pages at
+  // all. Weight 3 and remoteAccessAsk 3 make the claim and the ask a pair:
+  // either one alone stays at 3, which is quiet even with a Reply-To mismatch
+  // (+2); the claim WITH the remote-access ask reaches 6, which is the scam.
+  virusClaim: {
+    weight: 2,
+    reasonKey: "reason_virusEmail",
+    emailOnly: true,
+    noSenderBonus: true,
+    // Only beside a request: a real Norton report or repair invoice says "we
+    // detected a virus" too, and on top of 1.1.2's own virus wording it took
+    // them from 4 to the full warning.
+    onlyWith: ["remoteAccessAsk", "removalFee"],
+    phrases: [
+      "we detected a virus on your",
+      "we have detected a virus on your",
+      "we've detected a virus on your",
+      "we detected viruses on your",
+      "has detected a virus on your computer",
+      // Spanish
+      "hemos detectado un virus en su",
+      "detectamos un virus en su",
+      "ha detectado un virus en su computadora",
+    ]
+  },
+
+  // Being asked to install remote-control software. The tech-support scam
+  // cannot work without it. A library help desk or a real IT department asks
+  // for it too, which is why it is email only and, alone, stays quiet (see
+  // virusClaim for how the two add up).
+  remoteAccessAsk: {
+    weight: 2,
+    reasonKey: "reason_remoteAccess",
+    emailOnly: true,
+    noSenderBonus: true,
+    phrases: [
+      "install remote access software",
+      "download remote access software",
+      // Spanish
+      "instalar un programa de acceso remoto",
+      "instale un programa de acceso remoto",
+      "descargar un programa de acceso remoto",
+      "descargue un programa de acceso remoto"
+    ]
+  },
+
+  // Paying to have the "virus" removed: what turns the tech-support claim into
+  // the scam. The claim and the remote-access request on their own (2 + 2) stay
+  // quiet, because a genuine help desk writes exactly that - "we detected a
+  // virus on your laptop and removed it; next time, download our remote access
+  // software" - and at 3 + 3 it got the full warning. The fake technician
+  // always wants paying; the library help desk did not.
+  removalFee: {
+    weight: 2,
+    reasonKey: "reason_virusEmail",
+    emailOnly: true,
+    noSenderBonus: true,
+    // A DEMAND to pay for the removal. A repair shop's pickup email saying "our
+    // service fee to remove the virus is $89" states a price for work the
+    // person asked for, and got the full warning while that wording counted.
+    phrases: [
+      "pay a service fee to remove",
+      "pay a fee to remove the virus",
+      "pay a fee to remove the infection",
+      "pague una tarifa para eliminar el virus",
+      "pagar una tarifa de servicio para eliminar"
+    ]
+  },
+
   threats: {
     weight: 3,
     reasonKey: "reason_threats",
@@ -188,6 +266,50 @@ const GUARDIAN_PHRASES = {
     ]
   },
 
+  // Pay first, then the money arrives: the inheritance, lottery and prize
+  // scams. Every phrase ties a FEE to RELEASING winnings, a prize or an
+  // inheritance, because that pairing is the whole trick and nothing honest
+  // says it. The words on their own are everywhere: "processing fee" is on
+  // every passport and visa page, "fees must be paid in advance" on every
+  // evening class, "before we can release your winnings" in a real contest
+  // email waiting for a tax form, "there is no fee to claim your property"
+  // in a real unclaimed-property notice. None of those match.
+  //
+  // Weight 3, not 4: one of these quoted on its own in a credit union's
+  // "this is not real, delete it" tip would otherwise reach the caution strip
+  // (4), and the teaching-page cap only reaches scores of 6 and up. The real
+  // scam always comes with the windfall too (prizes or, in email, windfall:
+  // 3), which makes 6.
+  //
+  // Placed before prizes so that when both match at the same weight, this is
+  // the explanation shown: "you were asked for a fee" is what settles it.
+  advanceFee: {
+    weight: 3,
+    reasonKey: "reason_advanceFee",
+    emailOnly: true,
+    noSenderBonus: true,
+    // DEMANDS only: the scammer telling the reader to pay before the money
+    // comes. Descriptions of fees are what genuine mail is full of - a state
+    // lottery's "withholding is applied before your winnings can be released",
+    // a brokerage's "we need your signed form before the funds can be
+    // released", a sweepstakes saying "there is no fee to release your prize",
+    // an estate lawyer's "a small processing fee to release the funds", a
+    // parish raffle's "debe pagar primero una tarifa de envío". All of those
+    // reached the full warning while this list described fees instead of
+    // demanding them.
+    phrases: [
+      "paid in advance before the funds",
+      "to release your winnings, you must pay",
+      "to release your winnings you must pay",
+      "you must pay a fee to release",
+      "para liberar sus ganancias, debe pagar",
+      "para liberar sus ganancias debe pagar",
+      "para reclamar su premio, debe pagar",
+      "para reclamar su premio debe pagar",
+      "debe pagar una tarifa para liberar"
+    ]
+  },
+
   prizes: {
     weight: 3,
     reasonKey: "reason_prizes",
@@ -206,6 +328,39 @@ const GUARDIAN_PHRASES = {
       "reclame su premio",
       "tarjeta de regalo gratis",
       "felicidades, usted es el visitante"
+    ]
+  },
+
+  // The windfall that comes before the fee: money from a stranger's estate,
+  // or a lottery nobody entered. Kept out of prizes, which is scored on every
+  // web page: these words are also how an estate-planning page, a nursing
+  // home and a news story talk, and in prizes they gave those pages 3 points
+  // and a member survey ("your email address was selected at random ...
+  // offer expires in 3 days") the caution strip.
+  //
+  // Email only, and only the stranger's offer: "you stand as the next of
+  // kin", not "a relative may stand as the next of kin"; "a share for
+  // assisting", not "thank you for assisting with the transfer of your
+  // husband". "Your email address was selected" is gone altogether - every
+  // survey invitation says it, and the lottery scam that uses it is caught by
+  // its fee. "Your share of the inheritance" was never here: that is how a
+  // real probate lawyer writes.
+  windfall: {
+    weight: 3,
+    reasonKey: "reason_prizes",
+    emailOnly: true,
+    noSenderBonus: true,
+    phrases: [
+      "unclaimed inheritance",
+      "share for assisting",
+      "you stand as the next of kin",
+      "you stand as the beneficiary",
+      "won an international sweepstakes",
+      "won an international lottery",
+      // Spanish
+      "herencia sin reclamar",
+      "ganó un sorteo internacional",
+      "si nos ayuda con la transferencia"
     ]
   },
 
@@ -262,6 +417,211 @@ const GUARDIAN_PHRASES = {
       // Portuguese
       "compre cartões-presente",
       "envie-me os códigos"
+    ]
+  },
+
+  // The same ask in tú, the form a grandchild uses - email only. On a web page
+  // "envíame los códigos" is ordinary Spanish: a classmate asking for source
+  // code, a teacher collecting homework, gamers swapping friend codes. Scored
+  // there, all three got the "might be a scam" strip.
+  giftCardAskTu: {
+    weight: 5,
+    reasonKey: "reason_giftCardAsk",
+    emailOnly: true,
+    noSenderBonus: true,
+    // Only with the gift card in the sentence. "Mándame los códigos" on its own
+    // is everyday Spanish - postal codes for the parish food drive, the
+    // pharmacy coupon codes, the QR codes for tonight's concert - and with any
+    // urgency word it reached the full gift-card warning.
+    phrases: [
+      "compra tarjetas de regalo y envíame",
+      "compra tarjetas de regalo y mándame",
+      "envíame los códigos de las tarjetas",
+      "mándame los códigos de las tarjetas",
+      "envíame los códigos de la tarjeta",
+      "mándame los códigos de la tarjeta"
+    ]
+  },
+
+  // "Don't tell your parents / your family / your bank." The scam needs the
+  // person cut off from anyone who would say "that's not him, ring him".
+  // Light on its own, because families keep happy secrets too: "don't tell
+  // Mom about the surprise party" and "keep this between us" are not here,
+  // and a grandchild who really did dent the car may well write "don't tell
+  // Mom and Dad yet". It counts when it arrives with the money ask.
+  //
+  // Weight 1, not 2: an AARP piece describing the grandparent scam quotes
+  // "please don't tell Mom or Dad" AND "bail money", and at 2 + 2 that
+  // article reached the caution strip, below the score where the
+  // teaching-page cap applies. With the gift-card or wire ask the real scam
+  // still clears 6.
+  //
+  // Email only: the grandparent scam arrives by email or phone, never as a
+  // web page, and on the web these words are news, advice columns and family
+  // blogs. 1.1.2 did not score them on the web and neither does this.
+  secrecy: {
+    weight: 1,
+    reasonKey: "reason_secrecy",
+    emailOnly: true,
+    noSenderBonus: true,
+    // Only inside a family emergency: "don't tell Mom and Dad, it's a surprise"
+    // beside a request to photograph a birthday card took a grandchild's email
+    // from 5 to the full warning.
+    onlyWith: ["familyEmergency"],
+    phrases: [
+      "don't tell mom or dad",
+      "don't tell mom and dad",
+      "do not tell mom or dad",
+      "do not tell mom and dad",
+      "don’t tell mom or dad",
+      "don’t tell mom and dad",
+      "don't tell my parents",
+      "do not tell my parents",
+      "don’t tell my parents",
+      "not to tell his parents",
+      "not to tell her parents",
+      "don't tell his parents",
+      "don't tell her parents",
+      "don't tell your family",
+      "do not tell your family",
+      "don’t tell your family",
+      "don't tell anyone in the family",
+      "don't tell your bank",
+      "do not tell your bank",
+      "don’t tell your bank",
+      "do not tell the bank",
+      "don't tell the bank",
+      // Spanish
+      "no le digas nada a mamá ni a papá",
+      "no le digas a mamá ni a papá",
+      "no les digas nada a mis papás",
+      "no les digas a mis padres",
+      "no le diga a su familia",
+      "no le cuente a su familia",
+      "no le diga nada a su familia",
+      "no le diga a su banco",
+      "no le diga nada a su banco"
+    ]
+  },
+
+  // A relative arrested or in jail and needing money for it. Only the money
+  // and the arrest: an accident, a hospital or a borrowed phone are things
+  // real families email about, and a real relative in trouble is exactly who
+  // should NOT be met with a warning.
+  //
+  // Email only. On the web, arrest and bail words come together in every
+  // crime report ("a warrant has been issued ... could not pay the bail"),
+  // and next to threats' "warrant has been issued" or "orden de arresto" they
+  // gave ordinary local news the caution strip, in English and in Spanish.
+  // For the same reason the bail ask is first person ("pay my bail"), not the
+  // reporter's "pay the bail" / "pagar la fianza": a news digest in the inbox
+  // is no worse than in 1.1.2 either.
+  familyEmergency: {
+    weight: 2,
+    reasonKey: "reason_familyEmergency",
+    emailOnly: true,
+    noSenderBonus: true,
+    phrases: [
+      "bail money",
+      "money for bail",
+      "money for my bail",
+      "pay my bail",
+      "post my bail",
+      "bail me out",
+      "your grandson was arrested",
+      "your granddaughter was arrested",
+      "your grandson has been arrested",
+      "your granddaughter has been arrested",
+      "your grandson is in jail",
+      "your granddaughter is in jail",
+      "i got arrested",
+      "i've been arrested",
+      "i have been arrested",
+      "i'm in jail",
+      "i am in jail",
+      // Spanish
+      "dinero para la fianza",
+      "pagar mi fianza",
+      "estoy en la cárcel",
+      "estoy detenido",
+      "estoy detenida",
+      "me arrestaron",
+      "su nieto fue arrestado",
+      "su nieta fue arrestada",
+      "su nieto está detenido",
+      "su nieta está detenida"
+    ]
+  },
+
+  // A threat to cut off Medicare or Social Security. Named programmes only:
+  // "your benefits will be suspended" alone is what a real unemployment
+  // office writes when a form is late.
+  //
+  // Not in threats, for two reasons. On the web these sentences are mostly
+  // true: a reentry or legal-aid page explains that "your Social Security
+  // benefits will be suspended" after 30 days in jail and gives SSA's real
+  // number, 1-800-772-1213, and in threats the toll-free rule added +1 and
+  // put the caution strip on it. And in email, threats earns that same +1, so
+  // a Part D plan's "verify your Medicare number ... your Medicare coverage
+  // will be suspended. Questions? 1-866-..." reached 7. Email only, no bonus.
+  benefitsThreat: {
+    weight: 3,
+    reasonKey: "reason_threats",
+    emailOnly: true,
+    noSenderBonus: true,
+    phrases: [
+      "medicare coverage will be suspended",
+      "medicare benefits will be suspended",
+      "medicare card will be suspended",
+      "medicare card will be deactivated",
+      "social security benefits will be suspended",
+      // Spanish
+      "cobertura de medicare será suspendida",
+      "beneficios de medicare serán suspendidos",
+      "beneficios del seguro social serán suspendidos"
+    ]
+  },
+
+  // Asking for a Medicare or Social Security number in a message. Medicare
+  // and Social Security already have the number and never ask for it this
+  // way. Verbs that hand the number over ("confirm", "reply with", "send"),
+  // never the bare words: a real plan letter says "have your Medicare number
+  // ready", a real bank form "provide your Social Security number" to open an
+  // account.
+  //
+  // Not "verify your Medicare number" or "your Medicare number and date of
+  // birth": that pair is the identity check every plan, pharmacy and hospital
+  // runs ("when you call, we will ask you to verify your Medicare number and
+  // date of birth"; "enter your Medicare number and date of birth so we can
+  // verify your coverage"). A Part D enrolment email that says it and warns
+  // that unpaid premiums suspend coverage scored exactly 6 with it, the same
+  // as the scam. The scam's own wording - "confirm", "reply with" - still
+  // matches.
+  benefitsAsk: {
+    weight: 3,
+    reasonKey: "reason_benefitsAsk",
+    // Email only: a web form asking for these is how hospitals, pharmacies and
+    // tax preparers verify identity. See guardianAnalyze.
+    emailOnly: true,
+    noSenderBonus: true,
+    // Not "confirm / verify your Social Security number": every bank and
+    // brokerage opening an account says that, and a real Fidelity IRA email
+    // ("sign in and confirm your social security number ... within 24 hours")
+    // got the full warning. A scam asks you to REPLY with it; a real company
+    // asks you to sign in.
+    phrases: [
+      "confirm your medicare number",
+      "reply with your medicare number",
+      "send your medicare number",
+      "send us your medicare number",
+      "update your medicare number",
+      "confirm your medicare id",
+      "your medicare number and social security number",
+      "reply with your social security number",
+      "send us your social security number",
+      // Spanish
+      "confirme su número de medicare",
+      "confirma su número de medicare"
     ]
   },
 

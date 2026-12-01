@@ -52,10 +52,10 @@ const GUARDIAN_STRINGS = {
     popup_report_correct: "I was wrong, this IS a scam",
     popup_report_none: "There is no website open to report right now.",
     popup_report_done: "Thank you. Guardian will warn you about {host} from now on.",
-    // Says what the link actually discloses. It opens Google's report form
-    // with the full web address filled in, which is a disclosure the person
-    // should be making knowingly.
-    popup_report_google: "Also report it to Google (this sends the web address to Google)",
+    // Kept short on purpose: popup_report_google_sends shows the exact address
+    // Google will receive, before anything is sent. Reporting is a disclosure
+    // the person should be making knowingly.
+    popup_report_google: "Also report it to Google",
     popup_adshield_label: "Block fake “Download” buttons on download sites",
     popup_quiet_here: "You told Guardian that {host} is fine, so it is not warning you here.",
     popup_quiet_undo: "Warn me on this website again",
@@ -138,7 +138,7 @@ const GUARDIAN_STRINGS = {
     // Accurate, not reassuring-sounding. Guardian DOES make network requests:
     // it downloads public lists of known scam sites every few hours. What it
     // never sends is anything about the person.
-    popup_footer: "Checking happens on this computer. Guardian downloads public lists of known scam websites, but never sends the pages you visit, or anything about you.",
+    popup_footer: "Checking happens on this computer. Guardian downloads public lists of known scam websites, but never sends the pages you visit, or anything about you, unless you choose to report a page to Google.",
     answer_scam_main: "This is a SCAM.",
     answer_scam_sub: "Close this page. Do not type anything. Do not call any numbers.",
     answer_ok_main: "This page looks OK.",
@@ -150,7 +150,88 @@ const GUARDIAN_STRINGS = {
     answer_remote_main: "Stop and think.",
     answer_remote_sub: "This program lets someone else control your computer. If anyone on the phone asked you to install it, hang up: that is a scam.",
     answer_cant_main: "We could not check this page.",
-    answer_cant_sub: "Close it, open it again, and press the button once more."
+    answer_cant_sub: "Close it, open it again, and press the button once more.",
+
+    // Added in 1.2.0 after the external security review.
+    // An answer that admits the check did not finish. Never green: "looks OK"
+    // used to appear both when the check passed and when it never ran, and a
+    // person cannot tell those apart.
+    answer_partial_main: "No warning signs found.",
+    answer_partial_sub: "Guardian could not finish its full check, so it cannot promise this page is safe. Never pay anyone or type a password just because someone on the phone told you to.",
+    // Shown the moment the popup opens on a tab Guardian has warned about,
+    // even if the page has hidden or removed the warning itself.
+    answer_flagged_main: "Guardian warned you about this page.",
+    answer_flagged_sub: "{reason}",
+    badge_title: "Guardian warned you about this page",
+    // Where the scam lists stand. Shown small, for the person helping.
+    feed_name_openphish: "phishing list",
+    feed_name_urlhaus: "malware list",
+    feeds_ok: "Scam lists updated {age}.",
+    feeds_stale: "Scam lists last updated {age}. Guardian will keep trying.",
+    feeds_partial: "The {name} is not working right now. The other list was updated {age}.",
+    feeds_setup: "The {name} needs to be set up. The other list was updated {age}.",
+    feeds_none: "Scam lists have not downloaded yet. Guardian still checks each page itself.",
+    // Nothing usable: every list has failed, expired, or was never set up.
+    feeds_down: "Guardian's scam lists are not working right now. It still checks each page itself.",
+    age_now: "just now",
+    age_minute: "1 minute ago",
+    age_minutes: "{n} minutes ago",
+    age_hour: "1 hour ago",
+    age_hours: "{n} hours ago",
+    age_day: "1 day ago",
+    age_days: "{n} days ago",
+    // What "Report to Google" actually sends, shown before anything is sent.
+    popup_report_google_sends: "Google will receive this address: {url}",
+    // A report on a big trusted website (Google Docs, Dropbox...) covers only
+    // that one page. Reporting one bad Google Form must not put a scam warning
+    // on every Google Doc the person ever opens.
+    popup_report_done_page: "Thank you. Guardian will warn you about this page on {host} from now on.",
+    popup_reported_here_page: "You reported this page on {host} as a scam, so Guardian warns you here.",
+    // One dismissal on the page softens the warning. Going fully quiet is a
+    // separate, confirmed choice made here, where a web page cannot press it.
+    popup_soft_here: "You told Guardian that {host} is fine, so it shows a small reminder here instead of a full warning.",
+    popup_silence: "Stop the reminders on this website",
+    popup_silence_confirm: "Guardian will stop warning you on {host}, even if it looks like a scam. Are you sure?",
+    popup_silence_yes: "Yes, stop warning me here",
+    popup_silence_no: "No, keep the reminders",
+    popup_silence_done: "Done. Guardian will not warn you on {host}. You can undo this here.",
+    // On a website many people share (or a big trusted one), the popup's
+    // decisions cover one page. Saying "{host}" there told the person a whole
+    // shared website was now unwatched.
+    popup_silence_confirm_page: "Guardian will stop warning you on this page of {host}, even if it looks like a scam. Are you sure?",
+    popup_silence_done_page: "Done. Guardian will not warn you on this page of {host}. You can undo this here.",
+    popup_undo_done_page: "Thank you. Guardian will stop warning you about this page of {host}.",
+    popup_soft_here_page: "You told Guardian that this page of {host} is fine, so it shows a small reminder here instead of a full warning.",
+    popup_quiet_here_page: "You told Guardian that this page of {host} is fine, so it is not warning you here.",
+    popup_quiet_undone_page: "Done. Guardian will check this page of {host} normally again.",
+    // Report pressed on the home page of a website that is reported one page
+    // at a time.
+    popup_report_homepage: "Open the exact page you are worried about, then press Report. On {host}, Guardian reports single pages, not the home page.",
+    popup_quiet_undo_page: "Warn me on this page again",
+    popup_silence_page: "Stop the reminders on this page",
+    answer_quiet_page_main: "You told Guardian this page is all right",
+    answer_quiet_page_sub: "Guardian did find something here, but it is staying quiet because you said this page is fine. If you have changed your mind, press \"Warn me on this page again\" just below.",
+    // The tab still shows the full warning on a site the person softened -
+    // usually a page asking for a password, which is never softened, but also a
+    // tab warned before the dismissal. Only what is true in both cases: offering
+    // to silence it would change nothing.
+    popup_conclusive_here: "Guardian is still showing its full warning on this page. If you are not sure the page is safe, close it.",
+    // Email scam patterns added in 1.2.0.
+    reason_advanceFee: "This asks you to pay a fee before you can get money or a prize. Real winnings and inheritances never work like that.",
+    reason_secrecy: "This asks you to keep it secret from your family. Scammers do that so no one can warn you.",
+    reason_familyEmergency: "This says a family member is in trouble and needs money fast. Before doing anything, call them or another relative on a number you already know.",
+    reason_benefitsAsk: "This asks for your Medicare or Social Security number to keep your benefits. Medicare and Social Security never ask for that by email.",
+    signal_advanceFee: "It asks for a fee before you can receive money",
+    signal_secrecy: "It asks you not to tell your family",
+    signal_familyEmergency: "It says a relative is in trouble and needs money",
+    signal_benefitsAsk: "It asks for your Medicare or Social Security number",
+    reason_remoteAccess: "This asks you to let someone control your computer. Real companies never ask for that by email.",
+    reason_virusEmail: "This email says your computer has a virus. Real companies never email you about a virus and then ask you to pay, call, or let them control your computer.",
+    signal_removalFee: "It asks you to pay to have a virus removed",
+    signal_remoteAccess: "It asks you to let someone control your computer",
+    // Gmail keeps every view after the "#", so "report this page" there would
+    // report the whole mailbox. Point to Gmail's own button instead.
+    popup_report_gmail: "To report a scam email, open it, click the three dots next to Reply, and choose \"Report phishing\"."
   },
 
   es: {
@@ -196,7 +277,7 @@ const GUARDIAN_STRINGS = {
     popup_report_correct: "Me equivoqué, esto SÍ es una estafa",
     popup_report_none: "Ahora mismo no hay ningún sitio web abierto para reportar.",
     popup_report_done: "Gracias. Guardian le avisará sobre {host} de ahora en adelante.",
-    popup_report_google: "Repórtelo también a Google (esto envía la dirección web a Google)",
+    popup_report_google: "Repórtelo también a Google",
     popup_adshield_label: "Bloquear los botones «Descargar» falsos en sitios de descargas",
     popup_quiet_here: "Usted le dijo a Guardian que {host} está bien, así que no le avisa aquí.",
     popup_quiet_undo: "Volver a avisarme en este sitio",
@@ -269,7 +350,7 @@ const GUARDIAN_STRINGS = {
     popup_button: "¿Es esto|una estafa?",
     popup_checking: "Revisando...",
     popup_hint: "¿No está seguro de la página donde está? Presione el botón.",
-    popup_footer: "La revisión ocurre en esta computadora. Guardian descarga listas públicas de sitios de estafa conocidos, pero nunca envía las páginas que usted visita ni sus datos.",
+    popup_footer: "La revisión ocurre en esta computadora. Guardian descarga listas públicas de sitios de estafa conocidos, pero nunca envía las páginas que usted visita ni sus datos, a menos que usted decida reportar una página a Google.",
     answer_scam_main: "Esto es una ESTAFA.",
     answer_scam_sub: "Cierre esta página. No escriba nada. No llame a ningún número.",
     answer_ok_main: "Esta página se ve bien.",
@@ -281,7 +362,63 @@ const GUARDIAN_STRINGS = {
     answer_remote_main: "Deténgase y piense.",
     answer_remote_sub: "Este programa deja que otra persona controle su computadora. Si alguien por teléfono le pidió instalarlo, cuelgue: eso es una estafa.",
     answer_cant_main: "No pudimos revisar esta página.",
-    answer_cant_sub: "Ciérrela, ábrala de nuevo y presione el botón otra vez."
+    answer_cant_sub: "Ciérrela, ábrala de nuevo y presione el botón otra vez.",
+
+    // Agregado en 1.2.0 tras la revisión de seguridad externa.
+    answer_partial_main: "No se encontraron señales de alerta.",
+    answer_partial_sub: "Guardian no pudo terminar su revisión completa, así que no puede prometer que esta página sea segura. Nunca le pague a nadie ni escriba una contraseña solo porque alguien por teléfono se lo pidió.",
+    answer_flagged_main: "Guardian le advirtió sobre esta página.",
+    answer_flagged_sub: "{reason}",
+    badge_title: "Guardian le advirtió sobre esta página",
+    feed_name_openphish: "lista de sitios falsos",
+    feed_name_urlhaus: "lista de programas maliciosos",
+    feeds_ok: "Listas de estafas actualizadas {age}.",
+    feeds_stale: "Listas de estafas actualizadas por última vez {age}. Guardian seguirá intentando.",
+    feeds_partial: "La {name} no está funcionando ahora. La otra lista se actualizó {age}.",
+    feeds_setup: "La {name} necesita configurarse. La otra lista se actualizó {age}.",
+    feeds_none: "Las listas de estafas aún no se han descargado. Guardian igual revisa cada página por sí mismo.",
+    feeds_down: "Las listas de estafas de Guardian no están funcionando ahora. Igual revisa cada página por sí mismo.",
+    age_now: "hace un momento",
+    age_minute: "hace 1 minuto",
+    age_minutes: "hace {n} minutos",
+    age_hour: "hace 1 hora",
+    age_hours: "hace {n} horas",
+    age_day: "hace 1 día",
+    age_days: "hace {n} días",
+    popup_report_google_sends: "Google recibirá esta dirección: {url}",
+    popup_report_done_page: "Gracias. Guardian le avisará sobre esta página de {host} de ahora en adelante.",
+    popup_reported_here_page: "Usted reportó esta página de {host} como estafa, por eso Guardian le avisa aquí.",
+    popup_soft_here: "Usted le dijo a Guardian que {host} está bien, así que aquí muestra un pequeño recordatorio en vez de una advertencia completa.",
+    popup_silence: "Dejar de mostrar recordatorios en este sitio",
+    popup_silence_confirm: "Guardian dejará de advertirle en {host}, aunque parezca una estafa. ¿Está seguro?",
+    popup_silence_yes: "Sí, dejar de advertirme aquí",
+    popup_silence_no: "No, mantener los recordatorios",
+    popup_silence_done: "Listo. Guardian no le advertirá en {host}. Puede deshacerlo aquí.",
+    popup_silence_confirm_page: "Guardian dejará de advertirle en esta página de {host}, aunque parezca una estafa. ¿Está seguro?",
+    popup_silence_done_page: "Listo. Guardian no le advertirá en esta página de {host}. Puede deshacerlo aquí.",
+    popup_undo_done_page: "Gracias. Guardian dejará de avisarle sobre esta página de {host}.",
+    popup_soft_here_page: "Usted le dijo a Guardian que esta página de {host} está bien, así que aquí muestra un pequeño recordatorio en vez de una advertencia completa.",
+    popup_quiet_here_page: "Usted le dijo a Guardian que esta página de {host} está bien, así que no le avisa aquí.",
+    popup_quiet_undone_page: "Listo. Guardian volverá a revisar esta página de {host} normalmente.",
+    popup_report_homepage: "Abra la página exacta que le preocupa y luego presione Reportar. En {host}, Guardian reporta páginas individuales, no la página principal.",
+    popup_quiet_undo_page: "Volver a avisarme en esta página",
+    popup_silence_page: "Dejar de mostrar recordatorios en esta página",
+    answer_quiet_page_main: "Usted le dijo a Guardian que esta página está bien",
+    answer_quiet_page_sub: "Guardian sí encontró algo aquí, pero no avisa porque usted dijo que esta página está bien. Si cambió de opinión, pulse «Volver a avisarme en esta página» justo abajo.",
+    popup_conclusive_here: "Guardian sigue mostrando su advertencia completa en esta página. Si no está seguro de que la página sea segura, ciérrela.",
+    reason_advanceFee: "Le piden pagar una tarifa antes de recibir dinero o un premio. Los premios y las herencias reales nunca funcionan así.",
+    reason_secrecy: "Le piden que no le cuente a su familia. Los estafadores hacen eso para que nadie pueda advertirle.",
+    reason_familyEmergency: "Dice que un familiar está en problemas y necesita dinero rápido. Antes de hacer nada, llámelo a él o a otro familiar a un número que usted ya conozca.",
+    reason_benefitsAsk: "Le piden su número de Medicare o del Seguro Social para mantener sus beneficios. Medicare y el Seguro Social nunca piden eso por correo electrónico.",
+    signal_advanceFee: "Pide una tarifa antes de que usted reciba dinero",
+    signal_secrecy: "Le pide que no le cuente a su familia",
+    signal_familyEmergency: "Dice que un familiar está en problemas y necesita dinero",
+    signal_benefitsAsk: "Pide su número de Medicare o del Seguro Social",
+    reason_remoteAccess: "Le piden que deje que alguien controle su computadora. Las empresas reales nunca piden eso por correo electrónico.",
+    reason_virusEmail: "Este correo dice que su computadora tiene un virus. Las empresas reales nunca le escriben sobre un virus para pedirle que pague, llame o deje que controlen su computadora.",
+    signal_removalFee: "Le pide pagar para eliminar un virus",
+    signal_remoteAccess: "Le pide que deje que alguien controle su computadora",
+    popup_report_gmail: "Para reportar un correo de estafa, ábralo, haga clic en los tres puntos junto a Responder y elija la opción para denunciar phishing."
   },
 
   // NOTE: the languages below cover the visible warnings a senior sees. Any

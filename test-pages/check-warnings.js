@@ -22,6 +22,24 @@ for (const [name, frag] of [
   ["a softened page stops re-notifying", "softenedAlready = true;"]
 ]) if (!scan.includes(frag)) bad("missing: " + name);
 
+// The ladder's top rung (silence) is reachable only from the toolbar popup.
+// The softened strip used to offer "Stop reminding me", which sent
+// strong:true and silenced the host for good - and a scam page's own script
+// could press it. Nothing in the page scanner may ask for that any more.
+if (/strong:\s*true/.test(scan) || scan.includes('"caution_never"')) {
+  bad("the page scanner can still ask for permanent silence from inside the page");
+} else {
+  ok("silencing a site cannot be done from inside the page");
+}
+
+// "Is my warning showing?" must be answered from Guardian's own element, never
+// by searching the page for a class name a page can plant itself.
+if (/document\.querySelector\(\s*["']\.guardian-(banner|caution)["']/.test(scan)) {
+  bad("the page scanner trusts a .guardian-banner/.guardian-caution class the page could plant");
+} else {
+  ok("the page scanner tracks its own warnings by reference");
+}
+
 // A threat-feed hit MUST be softenable. It was not, and a person who pressed
 // "This is not a scam" on a listed download page saw nothing change while
 // Guardian kept insisting researchers had reported it.
@@ -119,6 +137,21 @@ for (const [what, text] of TEACHING) {
   if (r.score >= 4) bad(what + " is warned about (scored " + r.score + ")");
 }
 ok("pages teaching about scams are not warned about");
+
+// The caution band too. The cap used to start at the warning line (6), so an
+// article quoting just two scam phrases landed at 4 or 5 and still got a
+// "might be a scam" strip. This one scores 5 without the cap: the virus claim
+// (4) plus "act now" (1).
+const cautionBand = ctx.guardianAnalyze({
+  title: "How to spot a tech support scam",
+  text: "Scammers say your computer is infected and tell you to act now. " +
+        "Hang up. Microsoft will never call you.",
+  hostname: "www.example-library.org",
+  hasPasswordField: false, hasEmailInput: false, insecureLogin: false, isEmail: false
+});
+cautionBand.score < 4
+  ? ok("an article quoting two scam phrases gets no caution strip either")
+  : bad("a scam-awareness article in the caution band still gets a strip (" + cautionBand.score + ")");
 
 // The same wording, on a look-alike domain, must still be caught: the cap is
 // allowed to apply only when the wording alone convicted the page.

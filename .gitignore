@@ -1,0 +1,3 @@
+# The URLhaus Auth-Key. tools/package.js reads it and writes it into the
+# PACKAGED copy of data/feed-config.js only; it must never be committed.
+feed-key.txt

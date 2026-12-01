@@ -38,9 +38,24 @@
   <div id="answer" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 
   <button id="report-btn" class="report-link">Report this page as a scam</button>
-  <div id="report-done" class="report-done" hidden></div>
+  <!-- The outcome of every action ("Thank you...", "That did not work"), so it
+       is announced like the answer above. tabindex="-1" lets the popup move
+       focus here after an action hides the button that had it, without adding
+       a tab stop. -->
+  <div id="report-done" class="report-done" role="status" aria-live="polite" tabindex="-1" hidden></div>
 
   <div class="setting-note" id="quiet-note" style="padding-left:0" hidden></div>
+  <!-- Only in the softened state: go fully quiet, after a confirmation. Kept
+       visually quieter than the action above, because it does something
+       different and stronger. -->
+  <button id="silence-btn" class="silence-link" hidden>Stop the reminders on this website</button>
+  <div id="silence-confirm" class="silence-confirm" role="group" aria-labelledby="silence-confirm-text" hidden>
+    <div id="silence-confirm-text" class="silence-confirm-text"></div>
+    <div class="silence-choices">
+      <button id="silence-no" class="silence-no">No, keep the reminders</button>
+      <button id="silence-yes" class="silence-yes">Yes, stop warning me here</button>
+    </div>
+  </div>
   <div class="setting-row">
     <label class="setting">
       <input type="checkbox" id="adshield-toggle" checked />
@@ -49,10 +64,13 @@
     <div class="setting-note" id="adshield-note"></div>
   </div>
 
+  <div id="feed-status" class="feed-status"></div>
   <footer id="footer-note">Everything runs on this computer. Nothing is sent anywhere.</footer>
 
   <script src="../data/strings.js"></script>
   <script src="../data/allowlist.js"></script>
+  <script src="../data/ad-networks.js"></script>
+  <script src="../data/page-key.js"></script>
   <script src="../data/typo-targets.js"></script>
   <script src="../data/scam-phrases.js"></script>
   <script src="../content/detector.js"></script>

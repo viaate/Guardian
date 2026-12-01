@@ -97,7 +97,9 @@ function guardianFindSpoofedBrand(senderName, senderEmail) {
 }
 
 function guardianIsAllowlisted(hostname) {
-  const host = (hostname || "").toLowerCase();
+  // "www.irs.gov." is www.irs.gov: a trailing dot must not make a trusted site
+  // an ordinary one (see data/page-key.js, which already ignores it).
+  const host = (hostname || "").toLowerCase().replace(/\.$/, "");
   if (!host) return false;
   if (
     typeof GUARDIAN_ALLOWLIST !== "undefined" &&
@@ -417,7 +419,17 @@ const GUARDIAN_SIGNAL_KEYS = {
   giftCardAsk: "signal_giftcard",
   renewalScam: "signal_bill",
   cryptoSeed: "signal_crypto",
-  urgency: "signal_urgency"
+  urgency: "signal_urgency",
+  advanceFee: "signal_advanceFee",
+  secrecy: "signal_secrecy",
+  familyEmergency: "signal_familyEmergency",
+  benefitsAsk: "signal_benefitsAsk",
+  benefitsThreat: "signal_threats",
+  virusClaim: "signal_virus",
+  remoteAccessAsk: "signal_remoteAccess",
+  windfall: "signal_prizes",
+  giftCardAskTu: "signal_giftcard",
+  removalFee: "signal_removalFee"
 };
 
 // What is actually wrong with this ADDRESS, in plain language. Everything here
@@ -551,11 +563,28 @@ function guardianAnalyze(opts) {
   let score = 0;
   const matched = []; // [{ category, weight, reasonKey }]
 
+  const hits = [];
   for (const [category, def] of Object.entries(GUARDIAN_PHRASES)) {
-    if (def.phrases.some((p) => combined.includes(p))) {
-      score += def.weight;
-      matched.push({ category, weight: def.weight, reasonKey: def.reasonKey });
-    }
+    // Some wording is only suspicious in an email. "Confirm your Medicare
+    // number and date of birth" is a scam when it arrives in your inbox -
+    // Medicare never asks that by email - and an ordinary line on a hospital's
+    // registration form or a tax preparer's sign-in page.
+    if (def.emailOnly && !opts.isEmail) continue;
+    if (def.phrases.some((p) => combined.includes(p))) hits.push([category, def]);
+  }
+  // Some wording only means something next to a particular companion, and
+  // counts only then (onlyWith). A virus CLAIM is ordinary in a real Norton
+  // report or a repair invoice; it is the scam only beside a request for
+  // remote access or a fee. "Don't tell Mom" is a surprise party unless it
+  // comes with a family emergency. Stacked on 1.1.2's own wording on their own,
+  // both pushed genuine mail from 4 or 5 to the full warning.
+  const hitNames = new Set(hits.map(([c]) => c));
+  for (const [category, def] of hits) {
+    if (def.onlyWith && !def.onlyWith.some((c) => hitNames.has(c))) continue;
+    score += def.weight;
+    matched.push({
+      category, weight: def.weight, reasonKey: def.reasonKey, noSenderBonus: !!def.noSenderBonus
+    });
   }
 
   const has = (cat) => matched.some((m) => m.category === cat);
@@ -753,11 +782,17 @@ function guardianAnalyze(opts) {
   // does not match the sending address. Requires at least one non-urgency
   // scam category in the body so a real person named Chase writing
   // "do this right away" is never flagged as a fake bank.
+  // The spoofed-sender (+5) and Reply-To (+2) bonuses work exactly as in 1.1.2:
+  // only 1.1.2's own categories can unlock them. Every category added since is
+  // marked noSenderBonus. With the new email wording able to unlock them, real
+  // senders whose names carry a brand word reached the full warning: "Humana
+  // Medicare" about a premium, a campus "Microsoft 365 Support" desk, an "Apple
+  // User Group" of volunteers, "Linda Park, EA - IRS Enrolled Agent".
   let spoofReason = null;
   if (
     opts.isEmail &&
     opts.spoofedBrand &&
-    matched.some((m) => m.category !== "urgency")
+    matched.some((m) => m.category !== "urgency" && !m.noSenderBonus)
   ) {
     score += 5;
     spoofReason = guardianT("reason_spoof", {
@@ -785,25 +820,28 @@ function guardianAnalyze(opts) {
   if (
     opts.isEmail &&
     opts.replyToDomain &&
-    matched.some((m) => m.category !== "urgency")
+    matched.some((m) => m.category !== "urgency" && !m.noSenderBonus)
   ) {
     score += 2;
     replyToReason = guardianT("reason_replyto", { domain: opts.replyToDomain });
   }
 
   // A page that is TEACHING about a scam quotes the scam's own words, so it
-  // scores like one. Cap it below the warning threshold - but only when the
-  // case against the page rests on its wording ALONE. Every signal below is a
-  // fact about the address, the sender or the form, and a fraud-alert page
-  // does not sit on a look-alike domain, spoof a sender or ask for a password:
-  // if any of them fired, the wording is not what convicted the page and the
-  // cap must not apply. It only ever lowers a score, and only one that had
-  // already crossed the warning line, so it can soften a verdict but never
+  // scores like one. Cap it below the caution strip - but only when the case
+  // against the page rests on its wording ALONE. Every signal below is a fact
+  // about the address, the sender or the form, and a fraud-alert page does not
+  // sit on a look-alike domain, spoof a sender or ask for a password: if any of
+  // them fired, the wording is not what convicted the page and the cap must not
+  // apply. It only ever lowers a score, so it can soften a verdict but never
   // create one.
+  //
+  // It used to apply only from the warning line (6) up, so an article quoting
+  // two scam phrases - "your computer is infected", "act now" - landed at 4 or
+  // 5 and still got a "might be a scam" strip across the top of a library page.
   if (
     !cloneReason && !mimicReason && !typoReason && !spoofReason &&
     !linkReason && !replyToReason && !brandReason && !insecureReason &&
-    score >= GUARDIAN_SCORE_THRESHOLD
+    score > GUARDIAN_TEACHING_CAP
   ) {
     const teaching = GUARDIAN_TEACHING_MARKERS.filter((m) => combined.includes(m));
     if (teaching.length >= 2) score = Math.min(score, GUARDIAN_TEACHING_CAP);
@@ -995,6 +1033,22 @@ function guardianIframeFor(win) {
   return null;
 }
 
+// Was this click (or Enter/Space on a focused button) made by a real person?
+//
+// Every button Guardian draws goes through this one check, so it is easy to
+// audit. A web page's own script can call .click() on any element, or build a
+// click event and dispatch it, and the browser marks every such event as
+// untrusted. Without this check a scam page could press "This is not a scam"
+// on Guardian's warning itself: the warning vanished before anyone read it,
+// and the dismissal it recorded softened every later visit too. Not a single
+// real click was needed.
+//
+// Keyboard users lose nothing: pressing Enter or Space on a focused button
+// makes the browser produce a click that IS trusted.
+function guardianIsRealClick(e) {
+  return !!(e && e.isTrusted === true);
+}
+
 // The cover drawn over a neutralized advert. The caller positions it.
 // It always names the destination, so the person can check our claim, and it
 // always offers a one-click undo.
@@ -1021,6 +1075,9 @@ function guardianBuildAdCover(destHost, kind, onUndo) {
   undo.className = "guardian-adcover-undo";
   undo.textContent = guardianT("adblock_undo");
   undo.addEventListener("click", (e) => {
+    // The undo switches the advert shield off for this site, so the advert's
+    // own page must not be able to press it for the person.
+    if (!guardianIsRealClick(e)) return;
     e.preventDefault();
     e.stopPropagation();
     if (onUndo) onUndo();
@@ -1046,7 +1103,12 @@ function guardianBuildAdCover(destHost, kind, onUndo) {
 // So: never throw, and if the tab is somehow still here a moment later, get
 // the person off the page anyway. A button labelled "Close this page" that
 // does nothing is worse than useless to someone who is frightened.
+//
+// Called with no event only by Guardian itself (the banner's capture handler,
+// which has already checked the click was real). Called WITH an event, it is a
+// button listener, and a click the page made up is ignored like any other.
 function guardianCloseThisPage(e) {
+  if (e && !guardianIsRealClick(e)) return;
   if (e) {
     e.preventDefault();
     e.stopPropagation();
@@ -1157,26 +1219,38 @@ function guardianBuildBanner(reason, mode, context) {
       : mode === "remote"
         ? guardianT("remote_dismiss")
         : guardianT("banner_dismiss_page");
+  // __guardianRun lives in the content script's own isolated world, so the
+  // page's scripts cannot see or call it. They can only reach the button
+  // through clicks, and the click paths below refuse clicks they made up.
   dismissBtn.__guardianRun = () => {
+    // Marked BEFORE removal: page-scan.js puts back a warning that vanishes
+    // without this mark, because then the page removed it, not the person.
+    banner.__guardianDismissed = true;
     banner.remove();
     if (banner.__guardianRelease) banner.__guardianRelease();
     // Dismissing IS the person telling us we got it wrong. Log it as a
     // false positive and, for full-page website warnings, remember this
     // site so Guardian stops warning on it. (Remote-tool cautions and the
-    // demo never remember, and email dismissals only log.)
+    // demo never remember, email dismissals only log, and a caller can pass
+    // remember:false for a warning that is not about the site it is drawn
+    // on - one relayed from a sub-frame. The hostname is still sent then, so
+    // the worker can take the red mark off this tab.)
     try {
       chrome.runtime.sendMessage({
         type: "reportMistake",
         hostname: context.hostname || "",
         source: context.source || "website",
-        remember: mode === "page" && !!context.hostname,
+        remember: mode === "page" && !!context.hostname && context.remember !== false,
         reason
       });
     } catch (e) {
       // stale context or demo page: nothing to log, the banner is gone
     }
   };
-  dismissBtn.addEventListener("click", () => dismissBtn.__guardianRun());
+  dismissBtn.addEventListener("click", (e) => {
+    if (!guardianIsRealClick(e)) return;
+    dismissBtn.__guardianRun();
+  });
   actions.appendChild(dismissBtn);
 
   body.appendChild(actions);
@@ -1195,7 +1269,7 @@ function guardianBuildBanner(reason, mode, context) {
     // page can still be tabbed behind is only a warning for people using a
     // mouse: everyone else can keep typing into the form underneath.
     banner.addEventListener("keydown", (e) => {
-      if (e.key !== "Tab") return;
+      if (e.key !== "Tab" || !guardianIsRealClick(e)) return;
       const focusable = banner.querySelectorAll("button, [href], [tabindex]:not([tabindex='-1'])");
       if (!focusable.length) return;
       const first = focusable[0];
@@ -1238,6 +1312,10 @@ function guardianBuildBanner(reason, mode, context) {
     if (!t || !banner.contains(t)) return;
     e.stopImmediatePropagation();
     e.preventDefault();
+    // A click the page's own script made up is swallowed here and goes no
+    // further: not to this handler's actions, and not to the button's own
+    // listener either.
+    if (!guardianIsRealClick(e)) return;
     if (t.classList.contains("guardian-btn-primary")) guardianCloseThisPage();
     else dismissBtn.__guardianRun();
   }
@@ -1268,7 +1346,8 @@ function guardianBuildCaution(textKey, variantClass, onDismiss, dismissKey) {
   const btn = document.createElement("button");
   btn.className = "guardian-caution-dismiss";
   btn.textContent = guardianT(dismissKey || "caution_dismiss");
-  btn.addEventListener("click", () => {
+  btn.addEventListener("click", (e) => {
+    if (!guardianIsRealClick(e)) return;
     bar.remove();
     if (onDismiss) onDismiss();
   });

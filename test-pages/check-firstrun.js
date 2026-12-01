@@ -38,13 +38,35 @@ const MESSAGES = [
   { type: "checkUrlsEach", urls: ["https://example.com/a", "not a url", "javascript:1"] },
   { type: "aiCheck", title: "t", text: "x", hostname: "example.com" },
   { type: "portalStatus" },
-  { type: "reportScam", hostname: "bad.example" },
-  { type: "withdrawReport", hostname: "bad.example" },
+  { type: "reportScam", hostname: "bad.example", url: "https://bad.example/x" },
+  { type: "reportScam", hostname: "docs.google.com", url: "https://docs.google.com/" },
+  { type: "reportScam", hostname: "mail.google.com", url: "https://mail.google.com/mail/u/0/#inbox/x" },
+  // Since 1.2.x the popup also sends the page address (dismissals on trusted
+  // and shared hosts name one page) and the tab (whose "!" these clear).
+  { type: "withdrawReport", hostname: "bad.example", url: "https://bad.example/x", tabId: 1 },
+  { type: "withdrawReport" },
   { type: "clearDismissals" },
-  { type: "reportMistake", hostname: "x.example" },
+  { type: "clearDismissals", hostname: "storage.googleapis.com", url: "https://storage.googleapis.com/b/x.html" },
+  { type: "silenceSite", hostname: "x.example" },
+  { type: "silenceSite", hostname: "x.example", url: "https://x.example/a", tabId: 1 },
+  { type: "silenceSite", hostname: "storage.googleapis.com", url: "https://storage.googleapis.com/", tabId: 1 },
+  { type: "siteState", url: "https://x.example/" },
+  { type: "siteState" },
+  { type: "tabStatus", tabId: 1 },
+  { type: "reportMistake", hostname: "example.com", source: "website", remember: true },
   { type: "adOptOut", hostname: "x.example" },
   { type: "scamDetected", hostname: "bad.example", score: 9, text: "x", source: "website" }
 ];
+
+// Messages only the popup may send. From a content script they must still
+// ANSWER (with a refusal), or the content script would wait forever.
+const POPUP_ONLY = ["reportScam", "withdrawReport", "clearDismissals",
+  "silenceSite", "siteState", "tabStatus"];
+
+// Who is asking. A content script reports the page it runs in; the popup
+// reports an address inside the extension.
+const CONTENT = { tab: { id: 1, url: "https://example.com/" }, frameId: 0, url: "https://example.com/" };
+const POPUP = { url: "chrome-extension://x/popup/popup.html" };
 
 function makeWorker({ storageFails }) {
   const store = {};
@@ -57,7 +79,8 @@ function makeWorker({ storageFails }) {
     fetch: async () => { throw new Error("offline"); },
     chrome: {
       runtime: {
-        id: "x", lastError: null, getURL: (p) => p,
+        id: "x", lastError: null, getURL: (p) => "chrome-extension://x/" + (p || ""),
+        getManifest: () => ({ name: "Guardian", version: "test" }),
         getPlatformInfo: (cb) => cb({}),
         onMessage: { addListener: (f) => { ctx.__msg = f; } },
         onInstalled: { addListener: (f) => { ctx.__install = f; } },
@@ -103,13 +126,13 @@ function makeWorker({ storageFails }) {
 }
 
 // An answer, or a timeout standing in for the caller waiting forever.
-function ask(ctx, msg) {
+function ask(ctx, msg, sender) {
   return new Promise((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) { settled = true; resolve({ hung: true }); }
     }, 2000);
-    const kept = ctx.__msg(msg, { tab: { id: 1 }, url: "https://example.com" }, (v) => {
+    const kept = ctx.__msg(msg, sender || CONTENT, (v) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -144,10 +167,17 @@ function ask(ctx, msg) {
   }
 
   for (const msg of MESSAGES) {
-    const r = await ask(ctx, msg);
-    if (r.hung) bad(msg.type + " never answered on a fresh install");
+    for (const [who, sender] of [["a content script", CONTENT], ["the popup", POPUP]]) {
+      const r = await ask(ctx, msg, sender);
+      if (r.hung) bad(msg.type + " from " + who + " never answered on a fresh install");
+      if (who === "a content script" && POPUP_ONLY.includes(msg.type) &&
+          !(r.value && r.value.reason === "not-allowed")) {
+        bad(msg.type + " from a content script was not refused: " + JSON.stringify(r));
+      }
+    }
   }
-  if (!fails) ok("all " + MESSAGES.length + " messages answer before any feed exists");
+  if (!fails) ok("all " + MESSAGES.length + " messages answer before any feed exists, from both senders");
+  if (!fails) ok("the popup-only messages refuse a content script, and still answer");
 
   // Nothing may be judged a scam when the blocklist is empty.
   const empty = await ask(ctx, {
@@ -163,8 +193,10 @@ function ask(ctx, msg) {
   const broken = makeWorker({ storageFails: true });
   let hung = 0;
   for (const msg of MESSAGES) {
-    const r = await ask(broken, msg);
-    if (r.hung) { hung++; bad(msg.type + " left the caller waiting when storage failed"); }
+    for (const sender of [CONTENT, POPUP]) {
+      const r = await ask(broken, msg, sender);
+      if (r.hung) { hung++; bad(msg.type + " left the caller waiting when storage failed"); }
+    }
   }
   if (!hung) ok("every message still answers when storage fails outright");
 

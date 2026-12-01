@@ -1,5 +1,6 @@
 // Runs on every page except Gmail (which has its own scanner).
-// Two detection tiers run here (after the allowlist short-circuit):
+// Two detection tiers run here (on trusted sites, only the first - see
+// "TRUSTED MODE" below):
 //   1. Reported-scam blocklist: the background worker checks this page
 //      against the local copy of the OpenPhish feed. Catches quiet,
 //      professional-looking phishing with no scam language on it.
@@ -15,10 +16,10 @@
   // -------------------------------------------------------------------------
   // PATH B: the third-party advert-frame agent.
   //
-  // This branch runs BEFORE the remote-tool check and BEFORE the allowlist
-  // short-circuit, and that placement is deliberate. amazon-adsystem.com is on
-  // the allowlist, so the short-circuit below would otherwise disarm the agent
-  // inside Amazon ad frames. It is safe to run first because the agent is
+  // This branch runs BEFORE the remote-tool check and BEFORE the trusted-site
+  // check, and that placement is deliberate. amazon-adsystem.com is on the
+  // allowlist, so trusted mode below would otherwise disarm the agent inside
+  // Amazon ad frames. It is safe to run first because the agent is
   // structurally incapable of flagging, warning, or escalating anything: the
   // only thing it can do is disable a control inside a verified third-party
   // advert frame.
@@ -101,11 +102,11 @@
       // storage blocked on this origin: show the caution
     }
 
-    if (
-      window.top === window.self &&
-      !remoteAcknowledged &&
-      !document.querySelector(".guardian-banner")
-    ) {
+    // No "is a .guardian-banner already on the page?" test here. This script
+    // runs once per page and has drawn nothing yet, so anything on the page
+    // carrying that class was put there by the page - which is exactly how a
+    // page used to stop Guardian's warning appearing at all.
+    if (window.top === window.self && !remoteAcknowledged) {
       const remoteBanner = guardianBuildBanner(guardianT("remote_text"), "remote");
       const dismiss = remoteBanner.querySelector(".guardian-btn-secondary");
       if (dismiss) {
@@ -129,6 +130,15 @@
     }
     // Let the popup button still ask about this page.
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      // The worker asking whether the document it flagged is still here. This
+      // caution is not a scam warning, so the answer is always "no": a flag
+      // left over from a scam page this tab showed before is cleared.
+      if (msg && msg.type === "guardianStillHere") {
+        if (window.top === window.self) {
+          sendResponse({ flagged: false, href: location.href });
+        }
+        return;
+      }
       if (msg && msg.type === "guardianCollect") {
         sendResponse({
           title: document.title,
@@ -143,8 +153,44 @@
     return;
   }
 
-  // Allowlist short-circuit: reputable sites are never scanned or flagged.
-  if (guardianIsAllowlisted(hostname)) return;
+  // TRUSTED MODE. Reputable sites are never scanned: their pages are full of
+  // ordinary words that score like scam wording (a bank's own fraud advice, a
+  // Google Doc about gift cards), and a warning on them would be a false
+  // positive of the worst kind.
+  //
+  // But this used to RETURN here, and that also threw away the one kind of
+  // evidence that is not a reading of the words: a phishing form hosted on
+  // docs.google.com that the person themselves reported, or that a threat
+  // feed lists, went on looking fine forever. So a trusted page still asks
+  // the worker about its own address, and nothing else. The worker matches
+  // trusted hosts on the exact page only, never host-wide: reporting one
+  // Google Form must not put a warning on every Google Doc.
+  //
+  // Everything else is off here: no scoring, no rescanning observer, no link
+  // collection, no "might be a scam" strip, no download-advert covers.
+  const trusted = guardianIsAllowlisted(hostname);
+
+  // Hosts where a verdict about one page must stay about that one page: the
+  // trusted ones, and the shared ones where one hostname fronts many
+  // unrelated people (storage.googleapis.com, ipfs.io, dropboxusercontent...).
+  // The worker scopes reports and feed entries this way, and dismissals have
+  // to follow the same rule: a dismissal on storage.googleapis.com used to be
+  // applied to the whole host, so "This is not a scam" on one bucket quieted
+  // a feed-listed phishing page in every other bucket, and the first scam on
+  // ipfs.io could collect a dismissal that every later one benefited from.
+  //
+  // The page key only counts when it describes the host being judged. A local
+  // demo page (file://) that declares another hostname has no page key at
+  // all, the same rule the worker applies to its address checks.
+  const pageScoped = guardianPageScopedHost(hostname, guardianIsAllowlisted);
+  let pageKey = "";
+  try {
+    if (new URL(location.href).hostname.toLowerCase() === hostname) {
+      pageKey = guardianPageKey(location.href);
+    }
+  } catch (e) {
+    pageKey = "";
+  }
 
   // Personal allowlist: sites the person marked "This is not a scam" are
   // trusted from then on, which also fixes rare false positives.
@@ -171,16 +217,27 @@
     // meant "Is this a scam?" answered "We could not check this page" and the
     // person had no way to undo the very click that caused it.
     // Go silent instead - same effect on warnings, but still able to answer.
+    //
+    // These entries name whole hosts, so they are ignored on a page-scoped
+    // host: one old click on one bucket must not quiet every other bucket.
+    const sameHost = (d) =>
+      !!d && !String(d).includes("://") && (hostname === d || hostname.endsWith("." + d));
     const ua = stored.guardianUserAllowlist || [];
-    if (ua.some((d) => hostname === d || hostname.endsWith("." + d))) {
+    if (!pageScoped && ua.some(sameHost)) {
       dismissLevel = 2;
     }
-    // How often has this person told us we were wrong about THIS host?
+    // How often has this person told us we were wrong about THIS host (or,
+    // on a page-scoped host, about this exact page)?
     // 0 = warn normally, 1 = soften to the calm strip, 2+ = stay silent.
+    // A page-scoped homepage has no page key, so nothing there is remembered.
     const counts = stored.guardianDismissals || {};
-    for (const h of Object.keys(counts)) {
-      if (hostname === h || hostname.endsWith("." + h)) {
-        dismissLevel = Math.max(dismissLevel, counts[h] || 0);
+    if (pageScoped) {
+      if (pageKey && Object.prototype.hasOwnProperty.call(counts, pageKey)) {
+        dismissLevel = Math.max(dismissLevel, counts[pageKey] || 0);
+      }
+    } else {
+      for (const h of Object.keys(counts)) {
+        if (sameHost(h)) dismissLevel = Math.max(dismissLevel, counts[h] || 0);
       }
     }
     const opt = stored.guardianAdOptOut || [];
@@ -209,38 +266,45 @@
   // the full-screen overlay so a page can start as a caution and escalate.
   let cautionShown = false;
   let cautionResolved = false; // AI cleared it: do not keep re-showing
+
+  // The warnings GUARDIAN drew, held by reference. "Is my warning showing?"
+  // is answered from these (ref && ref.isConnected), never by searching the
+  // page for a class name: a page can plant its own element called
+  // .guardian-banner, and Guardian used to see it, decide its warning was
+  // already up, and draw nothing.
+  let bannerEl = null; // the full-page warning
+  let cautionEl = null; // the "might be a scam" strip, or the softened reminder
+  let tipEl = null; // the calm download-page tip
+  const isShowing = (el) => !!(el && el.isConnected);
+
   function showCaution(textKey, softened) {
     if (flagged || cautionShown || cautionResolved) return;
     cautionShown = true;
-    if (document.querySelector(".guardian-caution")) return;
+    // One strip at a time; the download tip uses the same slot at the top.
+    if (isShowing(cautionEl) || isShowing(tipEl)) return;
     guardianOwnMutation = true;
-    // A softened warning offers a second, deliberate step to silence the host.
-    // Reaching silence now takes two decisions instead of one accidental click.
-    const onDismiss = softened
-      ? () => {
-          guardianSafeSend({
-            type: "reportMistake",
-            hostname: location.hostname || "",
-            source: "website",
-            remember: true,
-            strong: true,
-            reason: guardianT(textKey || "caution_text")
-          });
-        }
-      : null;
-    document.documentElement.appendChild(
-      guardianBuildCaution(
-        textKey,
-        softened ? "guardian-caution-softened" : "",
-        onDismiss,
-        softened ? "caution_never" : null
-      )
+    // The softened reminder has ONE button, "OK, got it", and it closes the
+    // strip for this visit and sends nothing. It used to offer "Stop reminding
+    // me", which told the worker to silence Guardian on this host for good -
+    // and a scam page's own script could press it, so one page load later the
+    // site was permanently unwatched with no real click at all. Going fully
+    // quiet now lives in the toolbar popup, where a web page cannot reach.
+    cautionEl = guardianBuildCaution(
+      textKey,
+      softened ? "guardian-caution-softened" : "",
+      null,
+      null
     );
+    document.documentElement.appendChild(cautionEl);
     guardianOwnMutation = false;
   }
   function removeCaution() {
-    const c = document.querySelector(".guardian-caution");
-    if (c) c.remove();
+    if (isShowing(cautionEl)) {
+      guardianOwnMutation = true;
+      cautionEl.remove();
+      guardianOwnMutation = false;
+    }
+    cautionEl = null;
     cautionShown = false;
   }
 
@@ -340,6 +404,11 @@
     observer.disconnect();
     if (scanTimer) clearTimeout(scanTimer);
     removeCaution(); // a confident scam replaces any soft caution
+    if (isShowing(tipEl)) {
+      guardianOwnMutation = true;
+      tipEl.remove(); // and the download tip, which would sit on top of it
+      guardianOwnMutation = false;
+    }
     cancelAllNeutralizations(); // and replaces any per-button work
 
     // Scam pages often force fullscreen to hide the browser UI. Kick the
@@ -349,20 +418,108 @@
       document.exitFullscreen().catch(() => {});
     }
 
-    if (!document.querySelector(".guardian-banner")) {
-      const banner = guardianBuildBanner(reason, "page", {
-        hostname: location.hostname, // the real host, for the personal allowlist
-        source: "website",
-        signals: guardianSignals(opts)
+    bannerReason = reason;
+    bannerOpts = opts;
+    if (!isShowing(bannerEl)) drawBanner();
+    watchBanner();
+  }
+
+  let bannerReason = "";
+  let bannerOpts = null;
+  function drawBanner() {
+    // A banner the page threw away still has its capture-phase click listener
+    // on window. Release it, so each put-back does not leave one more behind.
+    if (bannerEl && bannerEl.__guardianRelease) bannerEl.__guardianRelease();
+    // Built fresh each time rather than re-inserting the old element: a page
+    // that emptied the old one or rewrote its text before removing it must
+    // not get its edited version shown back to the person.
+    bannerEl = guardianBuildBanner(bannerReason, "page", {
+      // The real host, so the worker can match the dismissal to this tab and
+      // take the red mark off it.
+      hostname: location.hostname,
+      source: "website",
+      // A warning drawn here only because a SUB-FRAME was caught (the worker
+      // relayed it) is about that frame, not this site. Dismissing it must
+      // not be recorded as "this site is fine": the next warning about this
+      // site's own content would come up softened, and the popup would tell
+      // the person they had said so.
+      remember: !(bannerOpts && bannerOpts.relayed),
+      signals: guardianSignals(bannerOpts)
+    });
+    guardianOwnMutation = true;
+    document.documentElement.appendChild(bannerEl);
+    guardianOwnMutation = false;
+  }
+
+  // Once a full warning is up, the page can simply delete it, and nothing
+  // used to notice: the scanning observer is switched off the moment a page
+  // is flagged. A small, separate observer watches for exactly that and puts
+  // the warning back, unless it was the PERSON who closed it (the dismiss
+  // button marks the banner before removing it).
+  //
+  // At most GUARDIAN_BANNER_RESTORES times per page. A page that keeps
+  // deleting it would otherwise lock this observer and the page in a fight
+  // that can freeze the tab - and a frozen tab is no help to anyone. After
+  // the cap Guardian stops; the red mark on its toolbar button stays.
+  const GUARDIAN_BANNER_RESTORES = 10;
+  let bannerRestores = 0;
+  let bannerWatch = null;
+  function watchBanner() {
+    if (bannerWatch) return;
+    try {
+      bannerWatch = new MutationObserver(() => {
+        if (!bannerEl || isShowing(bannerEl)) return;
+        if (bannerEl.__guardianDismissed || bannerRestores >= GUARDIAN_BANNER_RESTORES) {
+          bannerWatch.disconnect();
+          return;
+        }
+        if (!guardianContextAlive()) {
+          // The extension was reloaded under this page; a warning drawn now
+          // would have dead buttons.
+          bannerWatch.disconnect();
+          return;
+        }
+        bannerRestores++;
+        drawBanner();
       });
-      guardianOwnMutation = true;
-      document.documentElement.appendChild(banner);
-      guardianOwnMutation = false;
+      // The whole document, not just <html>: a page can also replace the
+      // root element itself, taking the banner with it.
+      bannerWatch.observe(document, { childList: true, subtree: true });
+    } catch (e) {
+      // no MutationObserver: the warning is still shown, just not guarded
     }
   }
 
   function flag(reason, opts) {
-    if (flagged) return;
+    if (flagged) {
+      // A warning relayed from a sub-frame can arrive before this page's own
+      // finding (the feed lookup is a round trip to the worker). It used to
+      // swallow it: the banner kept the sub-frame's reason, this site's own
+      // detection was never reported, and dismissing the banner was not
+      // remembered for this site although the warning was now about it. This
+      // page's own finding takes the banner over - unless the person has
+      // already closed it.
+      if (bannerOpts && bannerOpts.relayed && bannerEl && !bannerEl.__guardianDismissed &&
+          canEscalate(opts && opts.listed)) {
+        bannerReason = reason;
+        bannerOpts = opts || {};
+        if (isShowing(bannerEl)) {
+          const relayed = bannerEl;
+          drawBanner(); // the new one first, so the restore watcher sees no gap
+          guardianOwnMutation = true;
+          relayed.remove();
+          guardianOwnMutation = false;
+        }
+        guardianSafeSend({
+          type: "scamDetected",
+          source: "website",
+          label: hostname || "local file",
+          reason,
+          credential: hasEscalationCredential()
+        });
+      }
+      return;
+    }
     // An advert creative that reads as a scam is silent: no banner, no desktop
     // notification, no entry in the "scams blocked" count. Reporting it would
     // be a false positive of its own (the notification names a legitimate site
@@ -402,7 +559,54 @@
   // the full-page overlay too. The popup's "Is this a scam?" button asks
   // this frame for the page's current state via guardianCollect.
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (msg && msg.type === "guardianShowOverlay") showOverlay(msg.reason);
+    // The worker checking that the document it put a red mark on is still the
+    // one in the tab, and still warned about. It asks on every address change
+    // and every finished load, and clears the mark when nothing says yes. It
+    // used to clear the mark on any "loading" event, which a sub-frame load
+    // also fires, so a scam page could erase every trace of its warning
+    // without reloading. A web page cannot answer for this script.
+    //
+    // Answered by the TOP frame only, at once, in every branch (trusted or
+    // not). "Flagged" means the full warning went up and the PERSON has not
+    // dismissed it; the page deleting it does not count, since the red mark
+    // exists precisely to outlive that.
+    if (msg && msg.type === "guardianStillHere") {
+      if (window.top === window.self) {
+        sendResponse({
+          flagged: flagged && !(bannerEl && bannerEl.__guardianDismissed),
+          href: location.href
+        });
+      }
+      return;
+    }
+    if (trusted) {
+      // On a trusted site this script only knows one thing worth saying: that
+      // the page's own address is listed and it has been flagged. Otherwise it
+      // stays SILENT - no sendResponse, no "return true" - so it never answers
+      // ahead of a scanner that does know more (Gmail's, which reads the open
+      // message), and the popup never hears "fine" from a script that did not
+      // look. A relayed warning from some sub-frame is not acted on here
+      // either: trusted pages are warned about only on their own listing.
+      if (msg && msg.type === "guardianCollect" && flagged) {
+        sendResponse({
+          title: document.title,
+          hostname,
+          reputation: guardianReputationSummary(hostname),
+          text: "",
+          score: 0,
+          isScam: true,
+          listed: true,
+          category: "",
+          links: []
+        });
+      }
+      return;
+    }
+    if (msg && msg.type === "guardianShowOverlay") {
+      // relayed: the detection was some frame's, not this page's own (when
+      // this frame flagged itself, it is already flagged and this is a no-op).
+      showOverlay(msg.reason, { relayed: true });
+    }
     if (msg && msg.type === "guardianAdUndo") {
       // Disarm as well as restore. Without this, the next ad rotation inserts
       // a fresh anchor, the scan re-covers it, and the person's off switch
@@ -431,7 +635,12 @@
         reputation: rep,
         text: text.slice(0, 3000),
         score: result.score,
-        isScam: result.isScam || flagged,
+        // A frame that may not warn about the page never claims "scam" either.
+        // A cross-site advert or widget frame with scareware wording draws
+        // nothing, sends nothing and puts no mark on the toolbar - and then
+        // used to tell the popup the page around it was a scam, because it
+        // answered this question too.
+        isScam: flagged || (canEscalate(false) && result.isScam),
         category: looksLikeDownloadPage() ? "download" : "",
         links: collectOutgoingLinks()
       });
@@ -978,21 +1187,22 @@
     const key = location.hostname || "";
     const last = tipSeen && key ? tipSeen[key] : 0;
     if (!force && last && Date.now() - last < 30 * 24 * 60 * 60 * 1000) return;
-    if (document.querySelector(".guardian-caution")) return;
+    // Guardian's own strip, by reference: a page-planted .guardian-caution
+    // must not be able to stand in for it.
+    if (isShowing(cautionEl)) return;
 
     tipShown = true;
     guardianOwnMutation = true;
-    document.documentElement.appendChild(
-      guardianBuildCaution("download_tip", "guardian-caution-download", () => {
-        if (!key) return;
-        try {
-          tipSeen[key] = Date.now();
-          chrome.storage.local.set({ guardianTipSeen: tipSeen });
-        } catch (e) {
-          // storage unavailable: the tip simply shows again next time
-        }
-      })
-    );
+    tipEl = guardianBuildCaution("download_tip", "guardian-caution-download", () => {
+      if (!key) return;
+      try {
+        tipSeen[key] = Date.now();
+        chrome.storage.local.set({ guardianTipSeen: tipSeen });
+      } catch (e) {
+        // storage unavailable: the tip simply shows again next time
+      }
+    });
+    document.documentElement.appendChild(tipEl);
     guardianOwnMutation = false;
   }
 
@@ -1122,6 +1332,9 @@
       scan();
     }, 1200);
   });
+
+  // A trusted site stops here: the address check above is all it gets.
+  if (trusted) return;
 
   installAdSpotListener();
   scan();

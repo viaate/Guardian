@@ -2,7 +2,9 @@
 
 Thanks for testing Guardian! It is a free Chrome extension that watches for
 scam websites and scam emails and shows a clear warning. Everything runs on
-your own computer; nothing about your browsing is ever sent anywhere.
+your own computer. Nothing about your browsing is sent anywhere, unless you
+choose to report a page to Google (Guardian shows you exactly what would be
+sent first).
 
 ## Install
 
@@ -17,37 +19,53 @@ your own computer; nothing about your browsing is ever sent anywhere.
 5. Click the **Load unpacked** button (top-left).
 6. Choose the Guardian folder you unzipped in step 1, then click Select.
 
-Guardian is now installed. You will see a small shield icon near the top-right
-of Chrome. Click it any time to see how many scams it has blocked, or to
-check a page you are unsure about.
+Guardian is now installed.
 
-### One extra step to try the practice pages
+### Pin Guardian so you can always find it
 
-To open the safe practice pages below, Guardian needs permission to see local
-files:
+Chrome hides new extensions behind a puzzle-piece icon. To keep Guardian's
+shield in view:
 
-1. Go back to `chrome://extensions`.
-2. Find Guardian and click **Details**.
-3. Turn ON **Allow access to file URLs**.
+1. Click the puzzle-piece icon near the top-right of Chrome.
+2. Find **Guardian** in the list and click the pin next to it.
 
-## Try it (all completely safe, nothing real)
+The shield now stays next to the address bar. Click it any time to check a
+page you are unsure about, or to see how many scams it has caught. If
+Guardian ever warns you about a page, the shield shows a red **!** on that
+tab, even if the page tries to hide the warning.
 
-Open these files from the `test-pages` folder by dragging them into Chrome:
+## Try it (safe, nothing real)
 
-- `fake-virus-alert.html` - a fake "your computer is infected, call this
-  number" page. Guardian should cover it with a red warning.
-- `fake-google-login.html` - a fake Google sign-in page.
-- `fake-bitb-login.html` - a fake recruiter page; wait about 6 seconds and a
-  fake sign-in popup appears, and Guardian catches it.
-- `reported-scam-site.html` - a page caught because its address is on a scam
-  blacklist.
+Everything here uses ordinary websites. You will not visit anything harmful.
+
+- **The question it asks before remote control.** Go to `teamviewer.com`.
+  Guardian asks whether someone on the phone told you to install it, because
+  that is how scammers most often take over a computer. Choose **No one told
+  me to open this, continue** and it will not ask again on that site today.
+- **A full warning, then undo it.** Open any article on a news website,
+  click the Guardian shield and choose **Report this page as a scam**.
+  Reload the page: Guardian covers it with its red warning, and the shield
+  shows a red **!**. To put it back, click the shield and choose **This is not
+  a scam after all**.
+- **The check button.** On any page, click the shield and press **Is this a
+  scam?**.
 
 Then browse a few normal sites you trust (your bank, Amazon, the news).
 Nothing should happen. Guardian is designed to stay quiet unless there is a
 real problem.
 
-Want a quick guided tour instead? Open `demo/guardian-demo.html` and press
-Play.
+## If Guardian warns you
+
+- **Close this page** is always the safe choice.
+- **This is not a scam, show me the page** hides the warning. Next time you visit that site,
+  Guardian shows a small reminder at the top instead of the big warning.
+- To stop even the reminders on one website, click the shield and choose
+  **Stop the reminders on this website**. Guardian asks you to confirm first.
+
+## If you reported a page by mistake
+
+Click the shield while you are on that page and choose **This is not a scam
+after all**. Guardian goes back to checking it normally.
 
 ## What to tell Olivia after testing
 

@@ -19,9 +19,14 @@ const contexts = [];
 man.content_scripts.forEach((cs, i) =>
   contexts.push({ name: "content script " + i, files: cs.js })
 );
+// Read from background.js itself: a hand-kept copy of this list went stale the
+// first time the worker gained a file.
+const workerSrc = fs.readFileSync(path.join(ROOT, "background.js"), "utf8");
+const imported = (workerSrc.match(/importScripts\(([\s\S]*?)\)/) || ["", ""])[1]
+  .match(/"[^"]+"/g) || [];
 contexts.push({
   name: "service worker",
-  files: ["data/strings.js", "data/allowlist.js", "data/ad-networks.js", "background.js"]
+  files: imported.map((s) => s.slice(1, -1)).concat("background.js")
 });
 // The popup loads its own <script> tags.
 const popup = fs.readFileSync(path.join(ROOT, "popup/popup.html"), "utf8");

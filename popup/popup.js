@@ -35,6 +35,9 @@ function localizeStatic() {
   document.getElementById("adshield-label").textContent =
     guardianT("popup_adshield_label");
   reportBtn.textContent = guardianT("popup_report");
+  silenceBtn.textContent = guardianT("popup_silence");
+  silenceYes.textContent = guardianT("popup_silence_yes");
+  silenceNo.textContent = guardianT("popup_silence_no");
   setButtonLabel();
 }
 
@@ -79,12 +82,21 @@ const answerEl = document.getElementById("answer");
 
 const ANSWER_STYLES = {
   scam: "answer-scam",
+  // The tab Guardian already warned about. Shown red the moment the popup
+  // opens, because the page itself can hide or delete the on-page warning.
+  flagged: "answer-scam",
   ok: "answer-ok",
+  // Nothing was found, but the check did not finish (usually: no on-device AI
+  // on this computer). Never green: green has to mean the check passed, not
+  // that it never ran.
+  partial: "answer-partial",
   careful: "answer-careful",
   signin: "answer-careful",
   remote: "answer-careful",
   links: "answer-careful",
   lookalike: "answer-careful",
+  // The same "you said this is fine" answer when that decision covered one page.
+  quiet_page: "answer-careful",
   quiet: "answer-careful",
   cant: "answer-careful"
 };
@@ -116,7 +128,12 @@ function guardianBuildSignals(facts, result, opts) {
   return [...new Set(out)];
 }
 
+// Which answer is on screen ("" for none), so an action that takes back a
+// warning can also take back the "Guardian warned you about this page" above it.
+let guardianAnswerKind = "";
+
 function showAnswer(kind, vars) {
+  guardianAnswerKind = kind;
   answerEl.className = ANSWER_STYLES[kind];
   answerEl.textContent = "";
   const main = document.createElement("div");
@@ -215,6 +232,15 @@ async function checkPageLinks(links) {
 // here in the popup, which already loads the same engine.
 // Ask the content script, if there is one. Never throws, never blocks an
 // answer: resolves to null when nothing replies.
+//
+// The TOP frame only (frameId 0). Without a frameId every frame in the tab
+// gets the question and the first reply wins - and that could be an advert or
+// widget iframe whose text reads like a scam, which page-scan deliberately
+// keeps silent because a sub-frame may not warn about the page around it. On
+// a trusted site the top frame says nothing unless it was flagged, so the
+// sub-frame's "scam" was the ONLY reply, and the popup called YouTube a scam.
+// A sub-frame that really may warn (a fake login window) relays its warning to
+// the top frame, so the top frame's answer still carries it.
 function guardianAskPage(tabId) {
   return new Promise((resolve) => {
     let done = false;
@@ -226,7 +252,7 @@ function guardianAskPage(tabId) {
     };
     setTimeout(() => finish(null), 400); // a dead tab never calls back
     try {
-      chrome.tabs.sendMessage(tabId, { type: "guardianCollect" }, (r) => {
+      chrome.tabs.sendMessage(tabId, { type: "guardianCollect" }, { frameId: 0 }, (r) => {
         void chrome.runtime.lastError;
         finish(r || null);
       });
@@ -278,6 +304,9 @@ async function guardianCollectDirect(tabId) {
 }
 
 checkBtn.addEventListener("click", async () => {
+  // A press always wins over the "already warned" answer drawn on open, even
+  // if that answer arrives late.
+  guardianPressed = true;
   answerEl.hidden = true;
   checkBtn.disabled = true;
   checkBtn.textContent = guardianT("popup_checking");
@@ -319,6 +348,24 @@ checkBtn.addEventListener("click", async () => {
     // without once looking at the message on screen - which is the only thing
     // the person could possibly be asking about.
     if (guardianIsAllowlisted(host)) {
+      // The person's own report, or a feed entry, for THIS page comes first.
+      // This branch used to answer before anyone asked the worker, so a
+      // phishing Google Form the person had reported themselves still got
+      // "looks OK". The worker matches trusted hosts by exact page only, so
+      // asking here cannot put a warning on every other page of the site.
+      let listed = null;
+      try {
+        listed = await chrome.runtime.sendMessage({ type: "checkUrl", href: url });
+      } catch (e) {
+        // worker unavailable: fall back to asking the page
+      }
+      if (listed && listed.blocked) {
+        guardianAnswerSignals = guardianBuildSignals(null, null, {
+          listed: true,
+          self: listed.source === "you"
+        });
+        return showAnswer("scam");
+      }
       const onPage = await guardianAskPage(tab.id);
       if (onPage && onPage.isScam) return showAnswer("scam");
       return showAnswer("ok");
@@ -327,19 +374,11 @@ checkBtn.addEventListener("click", async () => {
     // Has the person already told Guardian this site is fine? Noted, but NOT
     // acted on yet: answering "you said this is all right" instead of a
     // verdict answers a question nobody asked. It only matters if Guardian
-    // would otherwise warn - see verdict() below.
-    const quietHere = (await guardianSiteState(host)) === "quiet";
-
-    // Guardian's answer, honouring an earlier "this is not a scam" - but only
-    // where it changes anything. A clean page still answers "looks all right";
-    // there is no reason to bring up an old click about a site that is fine.
-    const WARNINGS = new Set(["scam", "careful", "signin", "links", "lookalike"]);
-    const verdict = (kind, vars) =>
-      showAnswer(quietHere && WARNINGS.has(kind) ? "quiet" : kind, vars);
-
-    // Reported-scam blocklist.
-    const bl = await chrome.runtime.sendMessage({ type: "checkUrl", href: url });
-    if (bl && bl.blocked) return verdict("scam");
+    // would otherwise warn - see verdict() below. A softened site (one
+    // dismissal) counts as well as a fully quiet one.
+    const quietSite = await guardianSiteState(url);
+    const quietState = quietSite.state;
+    const quietHere = quietState === "soft" || quietState === "quiet";
 
     // Read the page DIRECTLY. This used to ask the page's content script and
     // only fall back to reading the page when that produced nothing - which
@@ -347,7 +386,33 @@ checkBtn.addEventListener("click", async () => {
     // "We could not check this page", because Chrome never re-injects into
     // existing tabs. Reading the page first has no such dependency: it works
     // on a tab that has been open for a week.
+    //
+    // Read before the blocklist answer too, because even that answer depends
+    // on one fact from the page: whether it asks for a password (below).
     const direct = await guardianCollectDirect(tab.id);
+
+    // Guardian's answer, honouring an earlier "this is not a scam" - but only
+    // where it changes anything. A clean page still answers "looks all right";
+    // there is no reason to bring up an old click about a site that is fine.
+    //
+    // Never for a scam on a page that asks for a password. The page scanner
+    // never softens those (that is where the money goes), so it is showing the
+    // full warning right now - and the popup used to answer underneath it
+    // "Guardian is staying quiet because you said this website is fine",
+    // which was simply untrue.
+    const WARNINGS = new Set(["scam", "careful", "signin", "links", "lookalike"]);
+    const pwdHere = !!(direct && direct.pwd);
+    const verdict = (kind, vars) =>
+      showAnswer(
+        quietHere && WARNINGS.has(kind) && !(kind === "scam" && pwdHere)
+          ? (quietSite.scope === "page" ? "quiet_page" : "quiet")
+          : kind,
+        vars
+      );
+
+    // Reported-scam blocklist.
+    const bl = await chrome.runtime.sendMessage({ type: "checkUrl", href: url });
+    if (bl && bl.blocked) return verdict("scam");
 
     // The content script is still worth asking, but only for the things it
     // alone knows: whether it already flagged this page, and whether this is a
@@ -404,8 +469,19 @@ checkBtn.addEventListener("click", async () => {
     if (badLink) return verdict(badLink.kind, badLink.vars);
 
     if (SIGNIN_GATE_RE.test(facts.text || "")) return verdict("signin");
+
+    // The rules found real warning signs. The AI saying "safe" does NOT
+    // override this: it used to, and a real phishing page with a rules score
+    // of 4 got a green "looks OK" because a small model liked its wording.
+    if (result.score >= 4) return verdict("careful");
+
+    // Green only when the full check ran AND came back clean.
     if (ai && ai.verdict === "safe") return showAnswer("ok");
-    return verdict(result.score >= 4 ? "careful" : "ok");
+
+    // The rules found nothing, but the AI did not answer (most computers have
+    // no on-device model). That is not the same as "safe", and a person
+    // cannot tell the two apart if both are green.
+    return showAnswer("partial");
   } catch (e) {
     guardianCantReason = String((e && e.message) || e).slice(0, 140);
     showAnswer("cant");
@@ -435,13 +511,64 @@ reportBtn.addEventListener("click", async () => {
   reportBtn.textContent = guardianT("popup_working");
   try {
     await guardianDoReportAction();
+    guardianActionCount++;
   } catch (e) {
     reportBtn.disabled = false;
     reportBtn.textContent = label;
     reportDone.textContent = guardianT("popup_failed");
     reportDone.hidden = false;
+    // Disabling the button dropped the keyboard focus on the floor; put it
+    // back on the button, which is the thing to press again.
+    guardianFocus(reportBtn);
   }
 });
+
+// Move keyboard focus to what the person should meet next. Without it, every
+// action here hid the control that had focus and left a keyboard or
+// screen-reader user stranded at the top of the popup. #report-done carries
+// tabindex="-1" in popup.html so it can take focus without becoming a tab stop.
+function guardianFocus(el) {
+  try {
+    if (el && !el.hidden) el.focus();
+  } catch (e) {
+    // focus is a nicety
+  }
+}
+
+// Gmail keeps every view after the "#", so it has no page of its own to
+// report: guardianPageKey gives "" for every Gmail address.
+function guardianIsGmail(host) {
+  const h = String(host || "").toLowerCase().replace(/\.$/, "");
+  return h === "mail.google.com" || h.endsWith(".mail.google.com");
+}
+
+// A page that cannot be reported on its own: the homepage of a trusted or a
+// shared host, and every Gmail view. Mirrors the worker's rule exactly (the
+// same two functions from data/page-key.js), so the button is never offered
+// where the worker would only refuse it with "That did not work".
+function guardianNoPageToReport(u) {
+  return (
+    !!u &&
+    /^https?:$/.test(u.protocol) &&
+    guardianPageScopedHost(u.hostname, guardianIsAllowlisted) &&
+    guardianPageKey(u.href) === ""
+  );
+}
+
+// The "Guardian warned you about this page" answer is the worker's tab flag.
+// Once the person has withdrawn the report or told Guardian to stop warning
+// here, the worker clears that flag (the message carries the tabId), and the
+// red answer must go with it rather than sit above "Guardian will stop
+// warning you".
+let guardianFlagWithdrawn = false;
+function guardianDropFlaggedAnswer() {
+  guardianFlagWithdrawn = true;
+  if (guardianAnswerKind !== "flagged") return;
+  answerEl.hidden = true;
+  answerEl.textContent = "";
+  answerEl.className = "";
+  guardianAnswerKind = "";
+}
 
 async function guardianDoReportAction() {
   const tab = await currentTab();
@@ -457,49 +584,131 @@ async function guardianDoReportAction() {
     reportBtn.hidden = true;
     reportDone.textContent = guardianT("popup_report_none");
     reportDone.hidden = false;
+    guardianFocus(reportDone);
     return;
   }
   const host = url.hostname;
+  const tabId = tab && tab.id;
 
-  // Each state's button undoes exactly how that state was reached.
-  if (siteState === "quiet") {
-    await chrome.runtime.sendMessage({ type: "clearDismissals", hostname: host });
+  // Each state's button undoes exactly how that state was reached. Every
+  // action checks the worker's answer: one that was refused or never answered
+  // throws, and the click handler above shows "That did not work".
+  if (siteState === "quiet" || siteState === "soft") {
+    // The url goes too: on a trusted or shared host the dismissal is kept
+    // under this one page, not the hostname.
+    guardianRequireOk(
+      await chrome.runtime.sendMessage({ type: "clearDismissals", hostname: host, url: tab.url })
+    );
     reportBtn.hidden = true;
     quietNote.hidden = true;
-    reportDone.textContent = guardianT("popup_quiet_undone", { host });
+    guardianHideSilence();
+    reportDone.textContent = guardianT(guardianScopedKey("popup_quiet_undone"), { host });
     reportDone.hidden = false;
+    guardianFocus(reportDone);
     return;
   }
 
   if (siteState === "reported") {
     // withdrawReport, not reportMistake: recording a dismissal here left the
-    // site quieter than one that was never reported at all.
-    await chrome.runtime.sendMessage({ type: "withdrawReport", hostname: host });
+    // site quieter than one that was never reported at all. The url goes too,
+    // so a page-only report on a trusted site is the one taken back, and the
+    // tabId so the worker can clear this tab's red flag.
+    guardianRequireOk(
+      await chrome.runtime.sendMessage({
+        type: "withdrawReport", hostname: host, url: tab.url, tabId
+      })
+    );
+    guardianDropFlaggedAnswer();
     reportBtn.hidden = true;
     quietNote.hidden = true;
-    reportDone.textContent = guardianT("popup_undo_done", { host });
+    reportDone.textContent = guardianT(guardianScopedKey("popup_undo_done"), { host });
     reportDone.hidden = false;
+    guardianFocus(reportDone);
     return;
   }
 
-  await chrome.runtime.sendMessage({ type: "reportScam", hostname: host });
+  // The button is hidden on these pages; this catches a press that landed
+  // before the site state arrived. Nothing is sent: on Gmail "this page" is
+  // the whole mailbox, and a Safe Browsing report would name Gmail itself.
+  if (guardianNoPageToReport(url)) {
+    reportBtn.hidden = true;
+    // Always say what happened. The button the person pressed has just
+    // disappeared; with no message, and focus dropped to nothing, it looks
+    // as if the popup broke.
+    reportDone.textContent = guardianIsGmail(host)
+      ? guardianT("popup_report_gmail")
+      : guardianT("popup_report_homepage", { host });
+    reportDone.hidden = false;
+    guardianFocus(reportDone);
+    return;
+  }
+
+  const resp = guardianRequireOk(
+    await chrome.runtime.sendMessage({ type: "reportScam", hostname: host, url: tab.url })
+  );
   reportBtn.hidden = true;
   quietNote.hidden = true;
-  reportDone.innerHTML = "";
+  guardianHideSilence(); // a site just reported is not one to stop warning about
+  reportDone.textContent = "";
+  // On a big trusted site the worker keeps the report to this one page, and
+  // the thank-you must say so: "Guardian will warn you about docs.google.com"
+  // would promise something it is deliberately not doing.
   const line1 = document.createElement("div");
-  line1.textContent = guardianT("popup_report_done", { host });
+  line1.textContent = guardianT(
+    resp.scope === "page" ? "popup_report_done_page" : "popup_report_done",
+    { host }
+  );
+  reportDone.appendChild(line1);
+  reportDone.hidden = false;
+  // Never a Safe Browsing link for Gmail: the address it would send is the
+  // person's own mailbox, not the scam.
+  if (guardianIsGmail(host)) {
+    guardianFocus(reportDone);
+    return;
+  }
   const line2 = document.createElement("div");
-  line2.style.marginTop = "6px";
+  line2.className = "report-google";
   const link = document.createElement("a");
-  link.href = "https://safebrowsing.google.com/safebrowsing/report_phish/?url=" +
-    encodeURIComponent(tab.url);
+  // Only the address of the page itself: no query and no fragment. Those can
+  // carry the person's email address, a reset token or a session id, and
+  // Google needs none of that to look at a phishing page.
+  link.href = GUARDIAN_GOOGLE_REPORT + encodeURIComponent(url.origin + url.pathname);
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.textContent = guardianT("popup_report_google");
   line2.appendChild(link);
-  reportDone.appendChild(line1);
+  // Say exactly what leaves the computer BEFORE the click. Everything else
+  // Guardian does stays here, and this is the one exception.
+  const line3 = document.createElement("div");
+  line3.className = "report-preview";
+  line3.textContent = guardianT("popup_report_google_sends", {
+    url: guardianShortAddress(url)
+  });
   reportDone.appendChild(line2);
-  reportDone.hidden = false;
+  reportDone.appendChild(line3);
+  // The thank-you, not the Google link: Enter on a focused link would send
+  // the address off the computer, and that has to be a deliberate choice.
+  guardianFocus(reportDone);
+}
+
+const GUARDIAN_GOOGLE_REPORT =
+  "https://safebrowsing.google.com/safebrowsing/report_phish/?url=";
+
+// A worker reply that is missing or not ok is a failure, not a success.
+function guardianRequireOk(resp) {
+  if (!resp || resp.ok !== true) {
+    throw new Error((resp && resp.reason) || "no answer from Guardian");
+  }
+  return resp;
+}
+
+// The address as the person would recognise it: host (with any port) and
+// path, cut to about 60 characters so a long path cannot push the rest of the
+// popup away. u.host, not u.hostname: the link sends url.origin, which keeps
+// the port, and this line promises to show exactly what Google receives.
+function guardianShortAddress(u) {
+  const s = u.host + u.pathname;
+  return s.length > 60 ? s.slice(0, 59) + "…" : s;
 }
 
 // ---------------------------------------------------------------------------
@@ -558,62 +767,367 @@ adShieldToggle.addEventListener("change", async () => {
 // "This is not a scam" lived on the page warning - which is hidden precisely
 // when you need it, since the warning is what was dismissed.
 //
-// Three states, one button each:
+// Four states, one action button each:
 //   reported by you  -> "This is not a scam after all"  (withdraws the report)
-//   dismissed by you -> "I was wrong, this IS a scam"   (starts warning again)
-//   neither          -> "Report this page as a scam"
+//   softened by you  -> "Warn me on this website again" (clears the dismissal)
+//   silenced by you  -> "Warn me on this website again" (clears the dismissal)
+//   none of these    -> "Report this page as a scam"
+//
+// The softened state alone also has a second, smaller control: "Stop the
+// reminders on this website". It does something different from the main
+// button (it goes further, not back), it asks before acting, and it lives
+// here because a web page cannot press a button inside the popup. Going fully
+// quiet used to be offered on the page's own reminder strip, where a scam
+// page's script could click it and switch Guardian off for good without the
+// person touching anything.
 // ---------------------------------------------------------------------------
 
 const quietNote = document.getElementById("quiet-note");
-let siteState = "none";   // "reported" | "quiet" | "none"
+const silenceBtn = document.getElementById("silence-btn");
+const silenceConfirm = document.getElementById("silence-confirm");
+const silenceText = document.getElementById("silence-confirm-text");
+const silenceYes = document.getElementById("silence-yes");
+const silenceNo = document.getElementById("silence-no");
+let siteState = "none";   // "reported" | "soft" | "quiet" | "none"
+let siteScope = "site";   // "page" | "site"
+
+// On a website many people share, or a big trusted one, every decision in this
+// popup covers one page. The wording has to say so: "Guardian will not warn you
+// on pastebin.com" told the person a whole shared site was now unwatched when
+// only the paste in front of them was.
+function guardianScopedKey(key) {
+  return siteScope === "page" ? key + "_page" : key;
+}
 let siteHost = "";
 
-async function guardianSiteState(hostname) {
-  const host = (hostname || "").toLowerCase();
-  if (!host) return "none";
-  const store = await chrome.storage.local.get([
-    "guardianDismissals",
-    "guardianUserAllowlist",
-    "guardianUserBlocklist"
-  ]);
-  const hit = (h) => host === h || host.endsWith("." + h);
-  if ((store.guardianUserBlocklist || []).some(hit)) return "reported";
-  if (
-    Object.keys(store.guardianDismissals || {}).some(hit) ||
-    (store.guardianUserAllowlist || []).some(hit)
-  ) {
-    return "quiet";
+// Ask the worker, which owns the rules for what counts as reported or quiet
+// (page-only reports on trusted sites, dismissal counts, the old allowlist).
+// Reading storage here meant a second copy of those rules that could drift
+// from the real ones. Never throws: no answer means "none", which only ever
+// offers the ordinary Report button.
+async function guardianSiteState(url) {
+  const none = { state: "none", scope: "site", host: "" };
+  if (!url) return none;
+  try {
+    const r = await chrome.runtime.sendMessage({ type: "siteState", url });
+    const states = ["reported", "soft", "quiet", "none"];
+    if (!r || !states.includes(r.state)) return none;
+    return {
+      state: r.state,
+      scope: r.scope === "page" ? "page" : "site",
+      host: typeof r.host === "string" ? r.host : ""
+    };
+  } catch (e) {
+    return none;
   }
-  return "none";
+}
+
+function guardianHideSilence() {
+  silenceBtn.hidden = true;
+  silenceConfirm.hidden = true;
+}
+
+// Bumped when the person's own action (Report, undo, silence) has changed what
+// the worker would say. A site-state answer that was already on its way - say
+// the worker was waking up when the person pressed Report - describes the
+// site before that action: rendering it brought back "Stop the reminders" on a
+// site the person had just reported.
+let guardianActionCount = 0;
+
+// Whether this tab is showing Guardian's full warning right now (the worker's
+// flag, as renderTabFlag reads it).
+let guardianTabFlagged = false;
+
+// On a site the person softened or silenced, the page only shows the full
+// warning when it asks for a password - those are never softened. The popup
+// used to promise a small reminder there and offer to stop warnings, then say
+// "Done. Guardian will not warn you" while the full warning stayed up.
+function guardianApplyConclusive() {
+  if (!guardianTabFlagged || (siteState !== "soft" && siteState !== "quiet")) return;
+  guardianHideSilence();
+  quietNote.textContent = guardianT("popup_conclusive_here");
+  quietNote.hidden = false;
 }
 
 async function renderQuiet() {
+  const actionsBefore = guardianActionCount;
   quietNote.hidden = true;
+  guardianHideSilence();
   const tab = await currentTab();
+  let url = null;
   try {
-    siteHost = new URL((tab && tab.url) || "").hostname.toLowerCase();
+    url = new URL((tab && tab.url) || "");
+    siteHost = url.hostname.toLowerCase();
   } catch (e) {
+    url = null;
     siteHost = "";
   }
-  siteState = await guardianSiteState(siteHost);
+  const st = await guardianSiteState(url ? url.href : "");
+  if (guardianActionCount !== actionsBefore) return renderQuiet();
+  siteState = st.state;
+  siteScope = st.scope;
+  // The homepage of a trusted or shared host, or any Gmail view: no single
+  // page here can be reported, remembered or silenced (see page-key.js).
+  const noPage = guardianNoPageToReport(url);
 
   if (siteState === "reported") {
-    quietNote.textContent = guardianT("popup_reported_here", { host: siteHost });
+    quietNote.textContent = guardianT(
+      siteScope === "page" ? "popup_reported_here_page" : "popup_reported_here",
+      { host: siteHost }
+    );
     quietNote.hidden = false;
     reportBtn.textContent = guardianT("popup_report_undo");
-  } else if (siteState === "quiet") {
-    quietNote.textContent = guardianT("popup_quiet_here", { host: siteHost });
+  } else if (siteState === "soft" || siteState === "quiet") {
+    quietNote.textContent = guardianT(
+      guardianScopedKey(siteState === "soft" ? "popup_soft_here" : "popup_quiet_here"),
+      { host: siteHost }
+    );
     quietNote.hidden = false;
     // Undo the dismissal, which is how this state was reached. Reporting it as
     // a scam is a different, stronger action, and it is what the button offers
     // once this site is back to normal.
-    reportBtn.textContent = guardianT("popup_quiet_undo");
+    reportBtn.textContent = guardianT(guardianScopedKey("popup_quiet_undo"));
+    silenceBtn.textContent = guardianT(guardianScopedKey("popup_silence"));
+    // The worker refuses to silence a page that has no page key, so offering
+    // it there would only end in "That did not work".
+    if (siteState === "soft" && !noPage) silenceBtn.hidden = false;
+    guardianApplyConclusive();
   } else {
     reportBtn.textContent = guardianT("popup_report");
   }
+
+  // The homepage of a trusted or shared site can never be reported: that
+  // would put a scam warning on all of Google, or on every paste on
+  // pastebin.com. Gmail keeps every view after the "#", so "this page" there
+  // is the whole mailbox: reporting the scam email being read used to mark
+  // the person's own inbox as a scam and send Gmail's address to Google.
+  // Offering the button anyway would only lead to "That did not work".
+  if (noPage) {
+    reportBtn.hidden = true;
+    // Gmail has its own button for exactly this; point to it - once. A press
+    // that landed before this ran has already shown the same sentence below.
+    const gmailHint = guardianT("popup_report_gmail");
+    if (guardianIsGmail(siteHost) && !(!reportDone.hidden && reportDone.textContent === gmailHint)) {
+      quietNote.textContent = gmailHint;
+      quietNote.hidden = false;
+    }
+  }
+}
+
+silenceBtn.addEventListener("click", () => {
+  silenceBtn.hidden = true;
+  silenceText.textContent = guardianT(guardianScopedKey("popup_silence_confirm"), { host: siteHost });
+  silenceYes.disabled = false;
+  silenceNo.disabled = false;
+  silenceConfirm.hidden = false;
+  // Start on the safe answer, so a stray Enter keeps the reminders.
+  try {
+    silenceNo.focus();
+  } catch (e) {
+    // focus is a nicety
+  }
+});
+
+silenceNo.addEventListener("click", () => {
+  silenceConfirm.hidden = true;
+  silenceBtn.hidden = false;
+  // Back where the person started: the button they pressed to get here. The
+  // confirmation that held the focus is gone.
+  guardianFocus(silenceBtn);
+});
+
+silenceYes.addEventListener("click", async () => {
+  const host = siteHost;
+  silenceYes.disabled = true;
+  silenceNo.disabled = true;
+  try {
+    const tab = await currentTab();
+    // The url, because on a trusted or shared host the silence is kept to
+    // this one page; the tabId, so the worker clears this tab's red flag.
+    guardianRequireOk(
+      await chrome.runtime.sendMessage({
+        type: "silenceSite",
+        hostname: host,
+        url: (tab && tab.url) || "",
+        tabId: tab && tab.id
+      })
+    );
+  } catch (e) {
+    silenceYes.disabled = false;
+    silenceNo.disabled = false;
+    reportDone.textContent = guardianT("popup_failed");
+    reportDone.hidden = false;
+    // On the safe answer again, as when the question was first asked.
+    guardianFocus(silenceNo);
+    return;
+  }
+  guardianActionCount++;
+  guardianDropFlaggedAnswer();
+  guardianHideSilence();
+  // Re-read the state, so the main button becomes the undo that the message
+  // below points to. The quiet note would only repeat the message, so it
+  // stays hidden this once.
+  await renderQuiet();
+  quietNote.hidden = true;
+  reportDone.textContent = guardianT(guardianScopedKey("popup_silence_done"), { host });
+  reportDone.hidden = false;
+  // The message, not the undo button below it: a stray Enter must not undo
+  // what the person just confirmed.
+  guardianFocus(reportDone);
+});
+
+// ---------------------------------------------------------------------------
+// What Guardian already knows about this tab, shown the moment the popup
+// opens. A scam page can hide or delete the warning drawn on it; the worker's
+// record of that warning (and the red "!" on the toolbar icon) is out of the
+// page's reach, so the popup repeats it without waiting for a button press.
+// ---------------------------------------------------------------------------
+
+let guardianPressed = false;
+
+// The address without its "#...", the way the worker compares pages: a
+// fragment never reaches the server and does not make a new page.
+function guardianWithoutFragment(u) {
+  return String(u || "").split("#")[0];
+}
+
+async function renderTabFlag() {
+  try {
+    const tab = await currentTab();
+    if (!tab || tab.id === undefined) return;
+    const r = await chrome.runtime.sendMessage({ type: "tabStatus", tabId: tab.id });
+    if (!r || r.flagged !== true || typeof r.url !== "string") return;
+    // Only for the page that was flagged: after navigating away, an old flag
+    // must not follow the person to a different page. The worker itself
+    // clears the flag once the flagged document is gone, so this is a second
+    // guard, and it compares the way the worker does - without the fragment.
+    // An exact comparison let a warned page hide this answer with one
+    // location.hash = "x" while the red "!" stayed on the toolbar.
+    //
+    // An empty url is a flag raised by a fake-login sub-frame, whose address
+    // Guardian's permissions do not reveal; it belongs to the document that
+    // is still open (the worker probes for it), so it is shown.
+    if (r.url !== "" && guardianWithoutFragment(r.url) !== guardianWithoutFragment(tab.url)) {
+      return;
+    }
+    guardianTabFlagged = true;
+    guardianApplyConclusive();
+    if (guardianPressed || guardianFlagWithdrawn) return;
+    const reason = String(r.reason || "").slice(0, 400) || guardianT("reason_generic");
+    guardianAnswerSignals = [];
+    showAnswer("flagged", { reason });
+  } catch (e) {
+    // worker asleep, or an older worker without tabStatus: say nothing
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Where the scam lists stand, in one small grey line above the footer. Mostly
+// for whoever helps the person with their computer: a feed that stopped
+// working used to fail with nothing visible anywhere, for months.
+// ---------------------------------------------------------------------------
+
+const GUARDIAN_FEED_IDS = ["openphish", "urlhaus"];
+const GUARDIAN_FEED_STATES = ["ok", "stale", "expired", "failed", "never", "needs-key"];
+
+function guardianAge(ts, now) {
+  const mins = Math.floor(Math.max(0, now - ts) / 60000);
+  if (mins < 1) return guardianT("age_now");
+  if (mins === 1) return guardianT("age_minute");
+  if (mins < 60) return guardianT("age_minutes", { n: mins });
+  const hours = Math.floor(mins / 60);
+  if (hours === 1) return guardianT("age_hour");
+  if (hours < 24) return guardianT("age_hours", { n: hours });
+  const days = Math.floor(hours / 24);
+  if (days === 1) return guardianT("age_day");
+  return guardianT("age_days", { n: days });
+}
+
+// Pure: the stored status in, the line to show out.
+function guardianFeedStatusText(status, now) {
+  const feeds = [];
+  // Only the ids this version writes. A status saved by an older version is
+  // keyed by feed URL instead; it is simply not recognised, never a crash.
+  if (status && typeof status === "object") {
+    for (const id of GUARDIAN_FEED_IDS) {
+      const e = status[id];
+      if (!e || typeof e !== "object" || !GUARDIAN_FEED_STATES.includes(e.state)) continue;
+      let at = Number(e.lastSuccess) || 0;
+      if (!at && e.state === "ok") at = Number(e.checkedAt) || now;
+      feeds.push({ id, state: e.state, at });
+    }
+  }
+  const none = guardianT("feeds_none");
+  if (!feeds.length) return none;
+  const age = (ts) => guardianAge(ts, now);
+  const name = (f) => guardianT("feed_name_" + f.id);
+
+  // ok and stale both mean the list is still in use.
+  const usable = feeds.filter((f) => f.state === "ok" || f.state === "stale");
+
+  // Nothing usable. Say so plainly whenever a list has actually broken (or
+  // was never set up): "have not downloaded yet" or an old date made a dead
+  // or expired list look like one that is merely slow to start.
+  if (!usable.length) {
+    if (feeds.some((f) => ["failed", "expired", "needs-key"].includes(f.state))) {
+      return guardianT("feeds_down");
+    }
+    // Only lists that have not run yet. If one ever downloaded, say when.
+    const ever = Math.max(0, ...feeds.map((f) => f.at));
+    return ever > 0 ? guardianT("feeds_stale", { age: age(ever) }) : none;
+  }
+
+  // A list waiting for its key is a setup step, not a breakdown - but only
+  // while every other list is working. The setup wording used to win over
+  // everything, so a stale or failing phishing list in a keyless build was
+  // reported by its date alone, as if it were fine.
+  const keyless = feeds.find((f) => f.state === "needs-key");
+  const broken = feeds.filter(
+    (f) => f.state !== "ok" && f.state !== "stale" && f.state !== "needs-key"
+  );
+  if (keyless && !broken.length) {
+    if (usable.every((f) => f.state === "ok")) {
+      return guardianT("feeds_setup", {
+        name: name(keyless),
+        age: age(Math.min(...usable.map((f) => f.at)))
+      });
+    }
+    // A working list that has started failing is not hidden behind the
+    // setup step: it reads exactly as it would without the keyless list.
+    const staleOnes = usable.filter((f) => f.state === "stale");
+    return guardianT("feeds_stale", { age: age(Math.max(...staleOnes.map((f) => f.at))) });
+  }
+
+  if (broken.length) {
+    const newest = Math.max(...usable.map((f) => f.at));
+    return guardianT("feeds_partial", { name: name(broken[0]), age: age(newest) });
+  }
+  if (usable.every((f) => f.state === "ok")) {
+    // The OLDER success: "updated just now" has to be true of every list.
+    return guardianT("feeds_ok", { age: age(Math.min(...usable.map((f) => f.at))) });
+  }
+  // Any list failing right now shows as stale, dated by the failing one,
+  // so a refresh that has started failing is visible from the first day.
+  const stale = usable.filter((f) => f.state === "stale");
+  return guardianT("feeds_stale", { age: age(Math.max(...stale.map((f) => f.at))) });
+}
+
+async function renderFeedStatus() {
+  const el = document.getElementById("feed-status");
+  let text;
+  try {
+    const { blocklistStatus } = await chrome.storage.local.get("blocklistStatus");
+    text = guardianFeedStatusText(blocklistStatus, Date.now());
+  } catch (e) {
+    text = guardianT("feeds_none");
+  }
+  el.textContent = text;
+  el.hidden = false;
 }
 
 localizeStatic();
 renderStats();
 renderAdShield();
 renderQuiet();
+renderTabFlag();
+renderFeedStatus();

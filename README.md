@@ -44,16 +44,19 @@ server, no cloud AI, no browsing data ever leaves the machine.
 ## Compared to paid alternatives (e.g. GrannySafe, $99/year)
 
 Guardian is free and does everything those do, plus more, with a stronger
-privacy model (nothing ever leaves the machine). Point-by-point:
+privacy model (nothing about what you browse leaves the machine unless you
+choose to report a page). Point-by-point:
 
-- Live threat database: yes (OpenPhish + URLhaus, refreshed on-device)
+- Live threat database: yes (OpenPhish, plus URLhaus when the package is
+  built with a free abuse.ch key; refreshed on-device, status shown in the
+  popup)
 - AI page analysis: yes (Chrome's on-device Gemini Nano, given the domain
   and reputation signals, not just keywords)
 - Reputation signals: yes, computed locally (look-alike domains, brand
   stuffing, risky TLDs, no-HTTPS). Domain age / external reputation is
   deliberately NOT queried because that would send the address off-device.
 - 18 languages: yes
-- 800+ trusted sites: 589 hand-picked domains PLUS every .gov, .mil and
+- 800+ trusted sites: 628 hand-picked domains PLUS every .gov, .mil and
   .edu site (tens of thousands), so effective coverage far exceeds 800
 - One-click reporting: yes
 - Warning only on real danger: measured on a balanced test (real fetched
@@ -69,13 +72,16 @@ privacy model (nothing ever leaves the machine). Point-by-point:
   language whose action link points to a credential-bait domain (like
   secured-login.net) that does not belong to the sender.
 - Reputable sites (banks, big retailers, government sites) are on an
-  allowlist and are NEVER flagged. No false alarms on real sites.
+  allowlist, so their pages are never scored. The only warnings there are
+  for one exact page the person reported, or that a threat feed lists by
+  its full address.
 - The toolbar popup shows how many scams have been blocked (websites and
   emails, this week and all time) and has a big round "Is this a scam?"
   button: if the person is unsure about the page they are on, one press
   checks it (trusted list, reported-scam list, page scan, and the
   on-device AI when available) and answers in plain words: "This is a
-  SCAM. Close this page." or "This page looks OK."
+  SCAM. Close this page." or "This page looks OK." When it could not
+  finish the full check, it says exactly that instead of the all-clear.
 
 ## Install (developer mode)
 
@@ -162,11 +168,13 @@ built-in Xbox Game Bar recorder), press Play, and stop when it finishes.
 Four tiers, in order:
 
 1. Allowlist short-circuit: if the site is on the reputable-domains list
-   (data/allowlist.js), Guardian does nothing. This guarantees zero false
-   positives on major legitimate sites.
+   (data/allowlist.js), its pages are never scored. Only the blocklist tier
+   runs there, and only for one exact page: a page the person reported, or
+   one a feed lists by its full address. Nothing site-wide.
 2. Reported-scam blocklist: the visited site is checked against a local
    merged copy of two public threat feeds, OpenPhish (phishing) and
-   URLhaus (malware), refreshed every 6 hours. This catches the quiet,
+   URLhaus (malware, which since October 2026 needs a free abuse.ch key
+   supplied at packaging time), refreshed every 6 hours. This catches the quiet,
    professional-looking phishing pages that contain no scam language at
    all, like fake login and fake recruiter pages. The check is local:
    visited URLs are never sent anywhere.

@@ -11,6 +11,15 @@
   --red: #b3261e;
   --green: #1e7d32;
   --orange: #a86200;
+  --slate-tint: #eef1f5;
+  --slate-line: #c9d1db;
+}
+
+/* The hidden attribute must always win. Without this, any rule below that sets
+   display (the report button is display:block) quietly overrides it, and a
+   control the code has hidden stays on screen. */
+[hidden] {
+  display: none !important;
 }
 
 body {
@@ -184,6 +193,15 @@ h1 {
   color: #ffffff;
 }
 
+/* "No warning signs, but the check did not finish." Deliberately neither
+   green (that has to mean the full check passed) nor orange or red (nothing
+   was found). Dark ink on pale slate: about 13:1 contrast. */
+.answer-partial {
+  background: var(--slate-tint);
+  border: 1px solid var(--slate-line);
+  color: var(--ink);
+}
+
 .report-link {
   display: block;
   width: 100%;
@@ -210,6 +228,79 @@ h1 {
   margin-bottom: 12px;
 }
 .report-done a { color: var(--blue); }
+.report-google { margin-top: 6px; }
+/* Exactly what Google would receive, shown before the click. Long addresses
+   wrap rather than stretch the popup. */
+.report-preview {
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+/* "Stop the reminders": only in the softened state, and visibly smaller and
+   greyer than the main action so the two can never be mistaken for each
+   other. #5c6570 on white is about 5.9:1. */
+.silence-link {
+  display: block;
+  width: 100%;
+  min-height: 44px;          /* still a real target for an unsteady hand */
+  background: none;
+  border: none;
+  color: var(--faint);
+  font-family: inherit;
+  font-size: 14px;
+  text-decoration: underline dotted;
+  cursor: pointer;
+  padding: 4px;
+  margin: 2px 0 8px;
+}
+.silence-link:hover { color: var(--ink); }
+
+.silence-confirm {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 4px 0 12px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.silence-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.silence-choices button {
+  min-height: 44px;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  padding: 8px 12px;
+}
+/* The safe answer is the prominent one. */
+.silence-no {
+  background: var(--blue);
+  border: 1px solid var(--blue);
+  color: #ffffff;
+}
+.silence-yes {
+  background: #ffffff;
+  border: 1px solid var(--muted);
+  color: var(--ink);
+}
+
+/* Where the scam lists stand. Small and grey: mainly for whoever helps the
+   person with their computer. */
+.feed-status {
+  font-size: 13.5px;
+  color: var(--faint);
+  text-align: center;
+  line-height: 1.45;
+  margin-bottom: 10px;
+}
 
 /* Fake-download shield: off switch plus the count of times the person had to
    correct it. A feature that can modify a page needs both. */
@@ -266,9 +357,16 @@ footer {
    cannot tell which control they are on. */
 button:focus-visible,
 input:focus-visible,
-a:focus-visible {
+a:focus-visible,
+.report-done:focus-visible {
   outline: 3px solid var(--blue);
   outline-offset: 2px;
+}
+/* The outcome line takes focus only from the popup's own code, after an
+   action hid the button that had it. A mouse user does not need a ring
+   around a message. */
+.report-done:focus:not(:focus-visible) {
+  outline: none;
 }
 
 /* The findings behind an answer. Left-aligned and full size: this is the part

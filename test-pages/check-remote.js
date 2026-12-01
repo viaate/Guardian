@@ -12,6 +12,12 @@
 // listener added to the button never runs. A first attempt at this fix added
 // exactly such a listener, and a test that called it directly passed while the
 // caution kept coming back in the browser.
+//
+// So the click here goes through that capture handler itself, the way Chrome
+// delivers it - and a made-up click (isTrusted false, what a page's own
+// script produces with element.click()) goes first and must change nothing.
+// Otherwise a support-scam page could "acknowledge" the caution for the
+// person before they ever read it.
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -25,25 +31,31 @@ const ok = (m) => console.log("  ok   " + m);
 
 const man = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
 
-function visit(alreadyAcknowledged) {
+function visit(alreadyAcknowledged, plantedDecoy) {
   const appended = [];
+  const winListeners = []; // window.addEventListener calls, with capture flag
 
   function makeEl(tag) {
     const e = {
-      tag, children: [], attrs: {}, style: {}, _class: "", _text: "",
+      tag, children: [], attrs: {}, style: {}, _class: "", _text: "", parentNode: null,
       classList: {
         add(c) { e._class = (e._class + " " + c).trim(); },
         remove() {},
         contains(c) { return e._class.split(/\s+/).includes(c); }
       },
-      appendChild(c) { e.children.push(c); return c; },
-      insertBefore(c) { e.children.push(c); return c; },
+      appendChild(c) { c.parentNode = e; e.children.push(c); return c; },
+      insertBefore(c) { c.parentNode = e; e.children.push(c); return c; },
       setAttribute(k, v) { e.attrs[k] = v; },
       getAttribute(k) { return k in e.attrs ? e.attrs[k] : null; },
       removeAttribute(k) { delete e.attrs[k]; },
       addEventListener() {},
       remove() {},
-      contains() { return false; },
+      // Parent links, so the banner's capture handler can find the button
+      // that was clicked and confirm it belongs to this banner.
+      contains(n) {
+        for (; n; n = n.parentNode) if (n === e) return true;
+        return false;
+      },
       focus() {},
       getBoundingClientRect() { return { left: 0, top: 0, width: 10, height: 10 }; },
       // Real class matching, so guardianBuildBanner finds the actual buttons.
@@ -60,7 +72,13 @@ function visit(alreadyAcknowledged) {
         return walk(e);
       },
       querySelectorAll() { return []; },
-      closest() { return null; },
+      closest(sel) {
+        const want = sel.split(",").map((s) => s.trim().replace(/^\./, ""));
+        for (let n = e; n; n = n.parentNode) {
+          if (n._class && want.some((w) => n._class.split(/\s+/).includes(w))) return n;
+        }
+        return null;
+      },
       get className() { return e._class; },
       set className(v) { e._class = v; },
       get textContent() { return e._text; },
@@ -77,7 +95,11 @@ function visit(alreadyAcknowledged) {
   const doc = {
     documentElement: root, body: makeEl("body"), head: makeEl("head"),
     title: "TeamViewer", createElement: makeEl,
-    querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
+    // plantedDecoy: the page already holds its own element named
+    // .guardian-banner, which used to stop the caution being drawn at all.
+    querySelector: (sel) =>
+      plantedDecoy && sel.includes("guardian-banner") ? makeEl("div") : null,
+    querySelectorAll: () => [], addEventListener() {},
     appendChild(c) { appended.push(c); return c; }
   };
 
@@ -109,7 +131,8 @@ function visit(alreadyAcknowledged) {
     }
   };
   ctx.window = ctx; ctx.window.top = ctx; ctx.window.self = ctx;
-  ctx.window.addEventListener = () => {};
+  ctx.window.addEventListener = (type, fn, capture) =>
+    winListeners.push({ type, fn, capture: !!capture });
   ctx.window.removeEventListener = () => {};
   vm.createContext(ctx);
 
@@ -118,13 +141,27 @@ function visit(alreadyAcknowledged) {
       vm.runInContext(fs.readFileSync(f, "utf8"), ctx, { filename: f });
     } catch (e) {
       bad("threw in " + f + ": " + e.message);
-      return { count: 0, session, dismiss: null };
+      return { count: 0, session, dismiss: null, click: () => {} };
     }
   }
 
   const banner = appended[0] || null;
   const dismiss = banner ? banner.querySelector(".guardian-btn-secondary") : null;
-  return { count: appended.length, session, dismiss };
+
+  // A click as Chrome delivers it: window capture-phase listeners first.
+  function click(target, isTrusted) {
+    const ev = {
+      type: "click", target, isTrusted, _imm: false,
+      preventDefault() {}, stopPropagation() {},
+      stopImmediatePropagation() { this._imm = true; }
+    };
+    for (const l of winListeners.slice()) {
+      if (l.type !== "click" || !l.capture) continue;
+      l.fn(ev);
+      if (ev._imm) break;
+    }
+  }
+  return { count: appended.length, session, dismiss, click };
 }
 
 const first = visit(false);
@@ -136,9 +173,19 @@ if (!first.dismiss) {
 } else if (typeof first.dismiss.__guardianRun !== "function") {
   bad("the dismiss button has no action attached");
 } else {
-  // Exactly what the banner's capture-phase click handler calls.
+  // The page's own script "pressing" continue: must record nothing.
   try {
-    first.dismiss.__guardianRun();
+    first.click(first.dismiss, false);
+  } catch (e) {
+    bad("a made-up click threw: " + e.message);
+  }
+  first.session["guardian-remote-ok"] === undefined
+    ? ok("a click made up by the page's own script acknowledges nothing")
+    : bad("the page acknowledged the caution for the person, with no real click");
+
+  // The person pressing it, through the banner's capture-phase handler.
+  try {
+    first.click(first.dismiss, true);
   } catch (e) {
     bad("dismissing threw: " + e.message);
   }
@@ -146,6 +193,10 @@ if (!first.dismiss) {
     ? ok("pressing continue records the acknowledgement")
     : bad("pressing continue recorded nothing, so the caution will come back");
 }
+
+const decoy = visit(false, true);
+decoy.count > 0 ? ok("a page holding a fake .guardian-banner still gets the caution")
+                : bad("a planted .guardian-banner element stopped the caution appearing");
 
 const later = visit(true);
 later.count === 0 ? ok("later pages on the same site stay quiet")
