@@ -344,6 +344,36 @@ const dismissBtn = (frame) => {
         JSON.stringify(B.badge.get(29)) + ", popup " + JSON.stringify(p.els["report-done"].textContent));
   }
   {
+    // A busy page that answers the step-down late: it has still stepped down,
+    // so the mark goes when it answers, and the popup does not say the full
+    // warning is still up.
+    const B = makeBrowser();
+    const t = await navigate(B, 30, [{ url: "https://scam-example.top/alert" }]);
+    const f = t.frames[0];
+    const orig = f.onMessage.slice();
+    f.onMessage.length = 0;
+    f.onMessage.push((m, s, resp) => {
+      if (m && m.type === "guardianSoftened") {
+        setTimeout(() => { for (const fn of orig) fn(m, s, resp); }, 800);
+        return true;
+      }
+      let kept = false;
+      for (const fn of orig) if (fn(m, s, resp) === true) kept = true;
+      return kept;
+    });
+    const p = await openPopup(B, 30);
+    await p.els["silence-btn"].click();
+    await p.els["silence-yes"].click();
+    await settle(80);
+    const said = p.els["report-done"].textContent;
+    await new Promise((r) => setTimeout(r, 900));
+    await settle(80);
+    check(f.banners().length === 0 && f.strips().length === 1 && !B.badge.get(30) && said.includes("small reminder"),
+      "a page that steps down late loses its mark when it answers, and the popup said the right thing",
+      "late step-down: " + f.banners().length + " warnings, " + f.strips().length + " strips, badge " +
+        JSON.stringify(B.badge.get(30)) + ", popup " + JSON.stringify(said));
+  }
+  {
     // A password box that appears after the warning: never softened, so no offer.
     const B = makeBrowser();
     const t = await navigate(B, 26, [{ url: "https://scam-example.top/alert" }]);

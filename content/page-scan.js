@@ -375,8 +375,9 @@
   // reported themselves (they withdraw that report instead, from the popup).
   // Judged from the warning on screen, so a reported page that rewrites its
   // own address is still the reported page.
+  let selfReported = false;
   function guardianNeverSoften(opts) {
-    return guardianConclusive() || !!(opts && opts.listed && opts.self);
+    return guardianConclusive() || selfReported || !!(opts && opts.listed && opts.self);
   }
 
   // The concrete findings behind this warning: what is wrong with the
@@ -711,6 +712,10 @@
       // needs the credential gate.
       if (resp && resp.blocked) {
         const self = resp.source === "you";
+        // Latched before flag(): when the page's own text already flagged it,
+        // flag() returns early and the warning on screen never learns that
+        // the person reported this page.
+        if (self) selfReported = true;
         flag(
           guardianT(self ? "reason_reported_self" : "reason_reported_site"),
           { listed: true, self }

@@ -1671,15 +1671,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (r && r.ok) {
         const flag = await bgFlagAbout(msg.tabId, msg.url);
         if (flag) {
-          const reply = await bgAskDocument(
-            msg.tabId,
-            flag.frameId,
-            flag.documentId,
-            { type: "guardianSoftened" },
-            GUARDIAN_PAGE_ANSWER_MS
-          );
-          if (reply && reply.softened === true) clearTabFlag(msg.tabId);
-          else r.stillWarned = true;
+          // The popup waits for this, so not forever; but a busy page that
+          // answers late has still stepped down, and its mark goes then.
+          const LATE = {};
+          const ask = bgAskDocument(msg.tabId, flag.frameId, flag.documentId, { type: "guardianSoftened" });
+          const reply = await Promise.race([
+            ask,
+            new Promise((res) => setTimeout(() => res(LATE), GUARDIAN_PAGE_ANSWER_MS))
+          ]);
+          const clearIfSoftened = (rep) => {
+            if (!rep || rep.softened !== true) return;
+            return tabFlagFor(msg.tabId).then((now) => {
+              if (now && now.at === flag.at) clearTabFlag(msg.tabId);
+            });
+          };
+          if (reply === LATE) {
+            r.pending = true;
+            ask.then(clearIfSoftened).catch(() => {});
+          } else if (reply && reply.softened === true) {
+            clearTabFlag(msg.tabId);
+          } else {
+            r.stillWarned = true;
+          }
         }
       }
       sendResponse(r);

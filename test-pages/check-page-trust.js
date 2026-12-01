@@ -833,18 +833,27 @@ const types = (w) => w.sent.map((m) => m && m.type);
   // A page the person reported could rewrite its own address, so the popup no
   // longer recognised it as reported, and be offered "This page is not a
   // scam". Judged from the warning on screen instead.
-  for (const [source, want] of [["you", true], ["feed", false]]) {
-    const w = world({ hostname: "listed-site.test", text: "Tomatoes grow best in full sun.",
-      checkUrl: { blocked: true, source } });
+  for (const [source, want, text] of [
+    ["you", true, "Tomatoes grow best in full sun."],
+    ["feed", false, "Tomatoes grow best in full sun."],
+    // The page's own text flags it before the worker's answer arrives, so
+    // the "you reported it" answer finds a warning already up.
+    ["you", true, undefined]
+  ]) {
+    const w = world({ hostname: "listed-site.test", text, checkUrl: { blocked: true, source } });
     await settle();
     const det = w.sent.filter((m) => m && m.type === "scamDetected").pop() || {};
     let still = null, soft = null;
     for (const fn of w.onMessage) fn({ type: "guardianStillHere" }, {}, (r) => { still = still || r; });
     for (const fn of w.onMessage) fn({ type: "guardianSoftened" }, {}, (r) => { soft = soft || r; });
     await settle();
-    check(det.conclusive === want && still && still.conclusive === want &&
+    // (When the page's own text flagged it first, that first detection went out
+    // before the report's answer; the popup asks the page again, which is what
+    // the live answer below is for.)
+    check((text === undefined || det.conclusive === want) && still && still.conclusive === want &&
         soft && soft.softened === !want && (w.banners().length === 1) === want,
       (source === "you" ? "a page the person reported" : "a feed-listed page") +
+        (text === undefined ? ", whose own text flagged it first," : "") +
         (want ? " is never softenable, and refuses to step down" : " is softenable, and steps down"),
       source + ": detected " + JSON.stringify(det.conclusive) + ", still " + JSON.stringify(still) +
         ", softened " + JSON.stringify(soft) + ", banners " + w.banners().length);
