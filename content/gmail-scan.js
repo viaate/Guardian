@@ -7,6 +7,28 @@
   const SCANNED_ATTR = "data-guardian-scanned";
   const FLAGGED_ATTR = "data-guardian-flagged";
 
+  // What each message body looked like when it was judged, so a body Gmail
+  // later swaps out is judged again. Kept HERE, in the content script's own
+  // memory, and never in the page: the old fingerprint was the first 120
+  // characters of the email, written into an attribute on Gmail's DOM where
+  // Gmail's own scripts, any other extension and any saved copy of the page
+  // could read it. The attribute is now only a "seen" marker, always "1".
+  // A WeakMap lets Gmail throw old message elements away without this
+  // holding on to them.
+  const fingerprints = new WeakMap();
+
+  // Length plus a 32-bit FNV-1a hash of the whole text. It cannot be turned
+  // back into the text, and it changes when any part of the body does - the
+  // old 120-character prefix missed a change further down a long message.
+  function fingerprintOf(text) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return text.length + ":" + (h >>> 0).toString(16);
+  }
+
   function currentSubject() {
     const el = document.querySelector("h2.hP");
     return el ? el.textContent : "";
@@ -87,7 +109,7 @@
     return null;
   }
 
-  function flagEmail(bodyEl, subject, reason) {
+  function flagEmail(bodyEl, senderDomain, reason) {
     if (bodyEl.getAttribute(FLAGGED_ATTR)) return;
     bodyEl.setAttribute(FLAGGED_ATTR, "1");
 
@@ -97,17 +119,20 @@
       bodyEl.parentElement.insertBefore(banner, bodyEl);
     }
 
+    // The history entry names where the email came from, never what it said.
+    // It used to keep the subject line, and subjects carry private things -
+    // a diagnosis, a bank, a grandchild's name - in a log that sits on the
+    // computer long after the email itself has been deleted. The sender's
+    // domain is enough to recognise the entry later.
     guardianSafeSend({
       type: "scamDetected",
       source: "email",
-      label: subject ? subject.slice(0, 80) : "(no subject)",
+      label: senderDomain ? "email from " + senderDomain : "email",
       reason
     });
   }
 
   function scanEmailBody(bodyEl) {
-    if (bodyEl.getAttribute(SCANNED_ATTR)) return;
-
     const text = (bodyEl.innerText || "").slice(0, 20000);
     // Do NOT mark it scanned yet. Gmail renders an empty shell first and fills
     // it in a moment later; marking on the way past meant the placeholder was
@@ -117,11 +142,13 @@
     // Fingerprint the text that was actually judged. If Gmail later replaces
     // the body - a quoted thread expanding, a different message in the same
     // container - the content changes and it is scanned again, instead of
-    // being skipped forever because the element was seen once.
-    const seen = bodyEl.getAttribute(SCANNED_ATTR);
-    const fingerprint = text.length + ":" + text.slice(0, 120);
-    if (seen === fingerprint) return;
-    bodyEl.setAttribute(SCANNED_ATTR, fingerprint);
+    // being skipped forever because the element was seen once. (This used to
+    // return early whenever the attribute was present, so the comparison
+    // below never ran and a changed body was in fact never looked at again.)
+    const fingerprint = fingerprintOf(text);
+    if (fingerprints.get(bodyEl) === fingerprint) return;
+    fingerprints.set(bodyEl, fingerprint);
+    bodyEl.setAttribute(SCANNED_ATTR, "1");
 
     const subject = currentSubject();
     const sender = findSender(bodyEl);
@@ -137,7 +164,7 @@
         if (resp && resp.blockedHost) {
           flagEmail(
             bodyEl,
-            subject,
+            senderDomain,
             guardianT("reason_reported_email_link", { host: resp.blockedHost })
           );
         }
@@ -159,17 +186,32 @@
       isEmail: true
     });
 
-    if (result.isScam) flagEmail(bodyEl, subject, result.reason);
+    if (result.isScam) flagEmail(bodyEl, senderDomain, result.reason);
   }
+
+  // Bodies already scanned whose contents have since changed. Only these are
+  // read again: re-reading every open message on every Gmail mutation would
+  // force a layout per message, many times a second.
+  const changed = new Set();
 
   function sweep() {
     document
       .querySelectorAll("div.a3s:not([" + SCANNED_ATTR + "])")
       .forEach(scanEmailBody);
+    // A changed body is re-judged only if its fingerprint really moved;
+    // scanEmailBody compares it and returns at once when it has not.
+    for (const el of changed) if (el.isConnected) scanEmailBody(el);
+    changed.clear();
   }
 
-  // Gmail is a single-page app; watch for message bodies appearing.
-  const observer = new MutationObserver(() => {
+  // Gmail is a single-page app; watch for message bodies appearing, and for
+  // the contents of one already scanned being replaced.
+  const observer = new MutationObserver((records) => {
+    for (const r of records) {
+      const node = r.target && r.target.nodeType === 1 ? r.target : r.target && r.target.parentElement;
+      const body = node && node.closest && node.closest("div.a3s[" + SCANNED_ATTR + "]");
+      if (body) changed.add(body);
+    }
     // Cheap debounce: sweep on the next frame, coalescing mutation bursts.
     if (observer._pending) return;
     observer._pending = true;

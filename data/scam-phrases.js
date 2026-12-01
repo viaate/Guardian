@@ -42,7 +42,20 @@ const GUARDIAN_PHRASES = {
       "call now to fix",
       "toll free helpline",
       "certified technician",
+      // The same claim as it arrives by EMAIL rather than on a pop-up page.
+      // First person on purpose: "we detected a virus on your computer" is a
+      // stranger claiming to have looked inside your machine, which nobody
+      // legitimate can do by email. "Did not find a virus on your computer",
+      // from a real support ticket, does not match.
+      "we detected a virus on your",
+      "we have detected a virus on your",
+      "we've detected a virus on your",
+      "we detected viruses on your",
+      "has detected a virus on your computer",
       // Spanish
+      "hemos detectado un virus en su",
+      "detectamos un virus en su",
+      "ha detectado un virus en su computadora",
       "su computadora ha sido bloqueada",
       "su computadora está infectada",
       "su equipo ha sido infectado",
@@ -94,12 +107,23 @@ const GUARDIAN_PHRASES = {
       "final notice before legal proceedings",
       "law enforcement has been notified",
       "your benefits will be terminated",
+      // Threats to cut off Medicare or Social Security. Named programmes
+      // only: "your benefits will be suspended" alone is what a real
+      // unemployment office writes when a form is late.
+      "medicare coverage will be suspended",
+      "medicare benefits will be suspended",
+      "medicare card will be suspended",
+      "medicare card will be deactivated",
+      "social security benefits will be suspended",
       // Spanish
       "orden de arresto",
       "se tomarán acciones legales",
       "será arrestado",
       "su número de seguro social ha sido suspendido",
-      "sus beneficios serán cancelados"
+      "sus beneficios serán cancelados",
+      "cobertura de medicare será suspendida",
+      "beneficios de medicare serán suspendidos",
+      "beneficios del seguro social serán suspendidos"
     ]
   },
 
@@ -188,6 +212,54 @@ const GUARDIAN_PHRASES = {
     ]
   },
 
+  // Pay first, then the money arrives: the inheritance, lottery and prize
+  // scams. Every phrase ties a FEE to RELEASING winnings, a prize or an
+  // inheritance, because that pairing is the whole trick and nothing honest
+  // says it. The words on their own are everywhere: "processing fee" is on
+  // every passport and visa page, "fees must be paid in advance" on every
+  // evening class, "before we can release your winnings" in a real contest
+  // email waiting for a tax form, "there is no fee to claim your property"
+  // in a real unclaimed-property notice. None of those match.
+  //
+  // Weight 3, not 4: one of these quoted on its own in a credit union's
+  // "this is not real, delete it" tip would otherwise reach the caution strip
+  // (4), and the teaching-page cap only reaches scores of 6 and up. The real
+  // scam always comes with the windfall too (prizes, 3), which makes 6.
+  //
+  // Placed before prizes so that when both match at the same weight, this is
+  // the explanation shown: "you were asked for a fee" is what settles it.
+  advanceFee: {
+    weight: 3,
+    reasonKey: "reason_advanceFee",
+    // Only the scam's own voice, talking to the reader. A fraud newsletter
+    // PARAPHRASES the scam - "they claim you won but must pay a fee to release
+    // your prize" - and "fee to release your prize" matched that newsletter
+    // and put a caution strip on it. "To claim your prize, you must pay" is
+    // the instruction itself.
+    phrases: [
+      "paid in advance before the funds",
+      "to release your winnings, you must pay",
+      "to release your winnings you must pay",
+      "to claim your prize, you must pay",
+      "to claim your prize you must pay",
+      "to receive your winnings, you must pay",
+      "to receive your winnings you must pay",
+      "to receive your prize, you must pay",
+      "to receive your prize you must pay",
+      "to receive your inheritance, you must pay",
+      "to receive your inheritance you must pay",
+      // Spanish
+      "para liberar sus ganancias, debe pagar",
+      "para liberar sus ganancias debe pagar",
+      "para reclamar su premio, debe pagar",
+      "para reclamar su premio debe pagar",
+      "para recibir su premio, debe pagar",
+      "para recibir su premio debe pagar",
+      "para recibir su herencia, debe pagar",
+      "para recibir su herencia debe pagar"
+    ]
+  },
+
   prizes: {
     weight: 3,
     reasonKey: "reason_prizes",
@@ -200,12 +272,28 @@ const GUARDIAN_PHRASES = {
       "you are the 1000000th visitor",
       "loyalty reward",
       "answer a few questions to claim",
+      // The windfall that comes before the fee: money from a stranger's
+      // estate, or a lottery nobody entered. "Your share of the inheritance"
+      // is deliberately absent - that is how a real probate lawyer writes.
+      "unclaimed inheritance",
+      "share for assisting",
+      "for assisting with the transfer",
+      "stand as the next of kin",
+      "stand as the beneficiary",
+      "your email address was selected",
+      "your email address has been selected",
+      "won an international sweepstakes",
+      "won an international lottery",
       // Spanish
       "usted ha ganado",
       "ha sido seleccionado",
       "reclame su premio",
       "tarjeta de regalo gratis",
-      "felicidades, usted es el visitante"
+      "felicidades, usted es el visitante",
+      "herencia sin reclamar",
+      "su correo electrónico fue seleccionado",
+      "ganó un sorteo internacional",
+      "si nos ayuda con la transferencia"
     ]
   },
 
@@ -229,7 +317,14 @@ const GUARDIAN_PHRASES = {
       "pague con tarjetas de regalo",
       "compre tarjetas de regalo",
       "transferencia bancaria inmediata",
-      "pague con bitcoin"
+      "pague con bitcoin",
+      // The fake technician's bill for removing the virus he invented. Tied
+      // to "the infection" or "service fee" so a repair shop's price list
+      // ("virus removal, $99") does not match.
+      "pay a service fee to remove",
+      "service fee to remove the infection",
+      "service fee to remove the virus",
+      "tarifa de servicio para eliminar"
     ]
   },
 
@@ -250,6 +345,9 @@ const GUARDIAN_PHRASES = {
       "los números de atrás de la tarjeta",
       "compre tarjetas de regalo y envíe",
       "una foto de la tarjeta",
+      // A grandchild says tú, not usted, and the scam copies the grandchild.
+      "envíame los códigos",
+      "mándame los códigos",
       // German
       "kaufen sie geschenkkarten",
       "senden sie mir die codes",
@@ -262,6 +360,132 @@ const GUARDIAN_PHRASES = {
       // Portuguese
       "compre cartões-presente",
       "envie-me os códigos"
+    ]
+  },
+
+  // "Don't tell your parents / your family / your bank." The scam needs the
+  // person cut off from anyone who would say "that's not him, ring him".
+  // Light on its own, because families keep happy secrets too: "don't tell
+  // Mom about the surprise party" and "keep this between us" are not here,
+  // and a grandchild who really did dent the car may well write "don't tell
+  // Mom and Dad yet". It counts when it arrives with the money ask.
+  //
+  // Weight 1, not 2: an AARP piece describing the grandparent scam quotes
+  // "please don't tell Mom or Dad" AND "bail money", and at 2 + 2 that
+  // article reached the caution strip, below the score where the
+  // teaching-page cap applies. With the gift-card or wire ask the real scam
+  // still clears 6.
+  secrecy: {
+    weight: 1,
+    reasonKey: "reason_secrecy",
+    phrases: [
+      "don't tell mom or dad",
+      "don't tell mom and dad",
+      "do not tell mom or dad",
+      "do not tell mom and dad",
+      "don’t tell mom or dad",
+      "don’t tell mom and dad",
+      "don't tell my parents",
+      "do not tell my parents",
+      "don’t tell my parents",
+      "not to tell his parents",
+      "not to tell her parents",
+      "don't tell his parents",
+      "don't tell her parents",
+      "don't tell your family",
+      "do not tell your family",
+      "don’t tell your family",
+      "don't tell anyone in the family",
+      "don't tell your bank",
+      "do not tell your bank",
+      "don’t tell your bank",
+      "do not tell the bank",
+      "don't tell the bank",
+      // Spanish
+      "no le digas nada a mamá ni a papá",
+      "no le digas a mamá ni a papá",
+      "no les digas nada a mis papás",
+      "no les digas a mis padres",
+      "no le diga a su familia",
+      "no le cuente a su familia",
+      "no le diga nada a su familia",
+      "no le diga a su banco",
+      "no le diga nada a su banco"
+    ]
+  },
+
+  // A relative arrested or in jail and needing money for it. Only the money
+  // and the arrest: an accident, a hospital or a borrowed phone are things
+  // real families email about, and a real relative in trouble is exactly who
+  // should NOT be met with a warning.
+  familyEmergency: {
+    weight: 2,
+    reasonKey: "reason_familyEmergency",
+    phrases: [
+      "bail money",
+      "money for bail",
+      "money for my bail",
+      "pay my bail",
+      "post my bail",
+      "pay the bail",
+      "bail me out",
+      "your grandson was arrested",
+      "your granddaughter was arrested",
+      "your grandson has been arrested",
+      "your granddaughter has been arrested",
+      "your grandson is in jail",
+      "your granddaughter is in jail",
+      "i got arrested",
+      "i've been arrested",
+      "i have been arrested",
+      "i'm in jail",
+      "i am in jail",
+      // Spanish
+      "dinero para la fianza",
+      "pagar la fianza",
+      "pagar mi fianza",
+      "estoy en la cárcel",
+      "estoy detenido",
+      "estoy detenida",
+      "me arrestaron",
+      "su nieto fue arrestado",
+      "su nieta fue arrestada",
+      "su nieto está detenido",
+      "su nieta está detenida"
+    ]
+  },
+
+  // Asking for a Medicare or Social Security number in a message. Medicare
+  // and Social Security already have the number and never ask for it this
+  // way. Verbs that hand the number over ("confirm", "verify", "reply
+  // with"), never the bare words: a real plan letter says "have your
+  // Medicare number ready", a real bank form "provide your Social Security
+  // number" to open an account.
+  benefitsAsk: {
+    weight: 3,
+    reasonKey: "reason_benefitsAsk",
+    phrases: [
+      "confirm your medicare number",
+      "verify your medicare number",
+      "reply with your medicare number",
+      "send your medicare number",
+      "send us your medicare number",
+      "update your medicare number",
+      "confirm your medicare id",
+      "verify your medicare id",
+      "your medicare number and date of birth",
+      "your medicare number and social security number",
+      "confirm your social security number",
+      "verify your social security number",
+      "reply with your social security number",
+      "send us your social security number",
+      // Spanish
+      "confirme su número de medicare",
+      "confirma su número de medicare",
+      "verifique su número de medicare",
+      "su número de medicare y su fecha de nacimiento",
+      "confirme su número de seguro social",
+      "verifique su número de seguro social"
     ]
   },
 
@@ -331,6 +555,10 @@ const GUARDIAN_PHRASES = {
       "time is running out",
       "offer expires in",
       "do this right away",
+      // Urgency, not tech support: a real help desk page says "call technical
+      // support" next to its own toll-free number, and in techSupport that
+      // pairing alone would reach the full warning.
+      "call technical support immediately",
       // Spanish
       "acción inmediata requerida",
       "actúe ahora",

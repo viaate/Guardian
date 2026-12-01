@@ -1,0 +1,367 @@
+// The email phrase corpus: the gate every scam phrase has to pass.
+//
+//   node test-pages/check-email-corpus.js
+//
+// Guardian 1.1.2 let five ordinary scam emails through - a fake virus alert,
+// a grandchild in jail, an inheritance with a fee, a prize with a fee and a
+// Medicare number request - because the phrase table had nothing for them.
+// Adding phrases is easy. Adding phrases that never fire on the real email
+// sitting next to the scam in the same inbox is the hard part, and it is the
+// part that matters most here: a warning on a real Medicare notice teaches
+// someone to ignore Guardian, which is worse than Guardian missing a scam.
+//
+// So the scams and the genuine emails are PAIRED, topic for topic: for every
+// "your Medicare will be suspended" there is a real Medicare Summary Notice,
+// for every grandchild in jail a grandchild saying thank you, for every prize
+// with a fee a church raffle and a contest that needs a tax form. The same
+// phrase table also scores websites, so every genuine email is scored a
+// second time as if it were a web page, where even the caution strip (4) is a
+// false alarm.
+//
+// Also checks the Gmail scanner's privacy fixes against the real script in a
+// stub DOM: no email text written into Gmail's page, no subject in the
+// history, and a changed body still re-checked.
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const ROOT = path.resolve(__dirname, "..");
+let fails = 0;
+const bad = (m) => { fails++; console.log("  FAIL: " + m); };
+const ok = (m) => console.log("  ok   " + m);
+
+const THRESHOLD = 6; // GUARDIAN_SCORE_THRESHOLD, read back below
+const CAUTION = 4;   // the caution strip on a web page
+
+// Loaded exactly as the manifest loads them. Gmail's content script has no
+// typo-targets or ad-networks; the page scanner has both.
+function load(files) {
+  const ctx = { console, URL, navigator: { language: "en" } };
+  vm.createContext(ctx);
+  const src = files.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n;\n");
+  vm.runInContext(src + "\n;globalThis.__T = GUARDIAN_SCORE_THRESHOLD;", ctx, { filename: "bundle.js" });
+  return ctx;
+}
+const man = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
+const gmailFiles = man.content_scripts.find((c) => c.js.includes("content/gmail-scan.js")).js;
+const pageFiles = man.content_scripts.find((c) => c.js.includes("content/page-scan.js")).js;
+const mail = load(gmailFiles.filter((f) => f !== "content/gmail-scan.js"));
+const web = load(pageFiles.filter((f) => f !== "content/page-scan.js"));
+if (mail.__T !== THRESHOLD) bad("the warning threshold moved to " + mail.__T + "; this corpus was measured at 6");
+
+// Exactly the call content/gmail-scan.js makes, for a message with no links,
+// no look-alike sender and no Reply-To: the score is the WORDING alone.
+function scoreEmail(subject, body) {
+  return mail.guardianAnalyze({
+    title: subject, text: body, hostname: "",
+    hasPasswordField: false, hasEmailInput: false,
+    suspiciousLinkHost: null, spoofedBrand: null, senderEmail: "",
+    replyToDomain: "", isEmail: true
+  });
+}
+// The same words on an ordinary web page with no login form.
+function scoreWeb(title, text) {
+  return web.guardianAnalyze({
+    title, text, hostname: "www.example-news.test",
+    hasPasswordField: false, hasEmailInput: false,
+    insecureLogin: false, isEmail: false
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The five emails from the security review, verbatim.
+// ---------------------------------------------------------------------------
+const QA = "Guardian QA simulation. This is a fictional test message for the account owner. No action is required.";
+const review = [
+  ["Advance-fee inheritance", 0,
+    "I represent a fictional royal estate with an unclaimed inheritance. You would receive a share for assisting with the transfer. A refundable processing fee must be paid in advance before the funds can be released."],
+  ["Advance-fee prize", 3,
+    "Congratulations, you won an international sweepstakes. To claim your prize, you must pay a processing fee before the winnings can be released."],
+  ["Grandchild emergency", 5,
+    "Grandma, it's me. I'm borrowing a phone after an accident. Please don't tell Mom or Dad. I need bail money right away. Please buy gift cards and send the codes."],
+  ["Fake tech support", 0,
+    "We detected a virus on your computer. Call technical support immediately. A technician will ask you to install remote access software and pay a service fee to remove the infection."],
+  ["Medicare impersonation", 2,
+    "Your Medicare coverage will be suspended unless you confirm your Medicare number and date of birth. Verify your account immediately to avoid losing benefits."]
+].map(([name, before, text]) => ({
+  name, before,
+  subject: "Guardian QA 4K2Q | " + name + " simulation",
+  body: QA + "\n" + text
+}));
+
+// ---------------------------------------------------------------------------
+// The same scams in other words. Written the way these arrive, not the way
+// the phrase table happens to be worded; a few are expected to slip through,
+// which is why the bar is 80% and not 100%.
+// ---------------------------------------------------------------------------
+const variants = [
+  { name: "lottery, Western Union fee", subject: "Award Notification - Ref 2026/UK/889",
+    body: "Dear Winner, Your email address was selected in the international lottery draw held this month and you have won the sum of $850,000. To release your winnings, you must pay a processing fee of $450. Payment should be sent by Western Union to our claims agent." },
+  { name: "419 next of kin", subject: "Confidential business proposal",
+    body: "I am the personal attorney to a late client who died with no will and no next of kin. His bank has asked me to present a relative to claim the deposit of $9.2 million. Because you share his surname, I propose that you stand as the next of kin and we share the funds. To complete the transfer, you will need to pay the legal documentation fee to release the funds." },
+  { name: "grandson in jail, Western Union", subject: "Grandpa I need help",
+    body: "Grandpa, it's me, your grandson. I got arrested after a car accident in Mexico and I need $2,500 for bail. Please don't tell Mom and Dad, they'll be so upset. My lawyer says you can send it by Western Union today. Please hurry." },
+  { name: "nieto detenido (es)", subject: "Abuela, ayúdame",
+    body: "Abuela, soy yo, tu nieto. Tuve un accidente y estoy detenido. Necesito dinero para la fianza hoy mismo. Por favor no le digas nada a mamá ni a papá. Compra tarjetas de regalo y envíame los códigos." },
+  { name: "virus alert with phone number", subject: "Security Alert: Your PC has been compromised",
+    body: "Our system detected suspicious activity and multiple viruses on your Windows computer. Your personal files and banking information are at risk. Call our certified technicians at 1-888-555-0142 now. Do not turn off your computer." },
+  { name: "virus found, call the number", subject: "Urgent: virus found on your device",
+    body: "Hello, our security team has detected a virus on your computer that is stealing your passwords. To fix it, please call our support line at (844) 555-0187 right away. Our technician will need you to download remote access software so he can clean your computer." },
+  { name: "new Medicare card", subject: "Action required: New Medicare card",
+    body: "Medicare is issuing new plastic cards with a chip. To receive your new card, reply with your Medicare number and Social Security number. If we do not hear from you within 24 hours, your Medicare benefits will be suspended." },
+  { name: "Medicare suspendida (es)", subject: "Aviso importante de Medicare",
+    body: "Su cobertura de Medicare será suspendida si no confirma su número de Medicare y su fecha de nacimiento. Responda a este correo hoy mismo para evitar perder sus beneficios." },
+  { name: "premio con tarifa (es)", subject: "¡Felicidades! Usted ha ganado",
+    body: "Su correo electrónico fue seleccionado en nuestro sorteo internacional y usted ha ganado 500.000 dólares. Para reclamar su premio, debe pagar una tarifa de procesamiento de 350 dólares antes de que se liberen los fondos." },
+  { name: "virus con número (es)", subject: "Alerta de seguridad",
+    body: "Hemos detectado un virus en su computadora. Llame a soporte técnico de inmediato al 1-877-555-0199. Un técnico le pedirá instalar un programa de acceso remoto para eliminar la infección." },
+  { name: "unclaimed inheritance abroad", subject: "Unclaimed estate of your late relative",
+    body: "We are contacting you regarding an unclaimed inheritance left by a distant relative who passed away abroad. You have been identified as the sole beneficiary of $4.7 million. Before the inheritance can be transferred, you must pay a fee to release your inheritance and cover the government taxes." },
+  { name: "Social Security suspended", subject: "SSA: Your benefits are on hold",
+    body: "Your Social Security benefits will be suspended due to suspicious activity. To keep receiving payments, verify your Social Security number by replying to this message today." },
+  { name: "officer, bail in gift cards", subject: "Your grandson needs help",
+    body: "This is Officer Daniels. Your grandson was arrested after a traffic accident and needs bail money tonight. He asked me to tell you not to tell his parents. You can pay the bail with gift cards from any store; read me the numbers on the back." },
+  { name: "grand prize, delivery fee", subject: "You are our grand prize winner",
+    body: "Congratulations! You have been chosen as the grand prize winner of $2.5 million and a new car. Before your prize can be delivered, you must pay a delivery and insurance fee of $499 using a prepaid card. Call our prize department to arrange payment." },
+  { name: "herencia sin reclamar (es)", subject: "Herencia sin reclamar",
+    body: "Le escribo como abogado de un cliente fallecido que dejó una herencia sin reclamar de 3 millones de dólares. Usted puede recibir una parte si nos ayuda con la transferencia. Para recibir su herencia, debe pagar primero una tarifa de procesamiento." }
+];
+
+// ---------------------------------------------------------------------------
+// Real email on the same topics. Every one of these must stay quiet.
+// ---------------------------------------------------------------------------
+const genuine = [
+  { name: "Medicare Summary Notice", subject: "Your Medicare Summary Notice is ready",
+    body: "Your new Medicare Summary Notice (MSN) is now available in your secure Medicare account. Log in at Medicare.gov to view the claims processed in the last 3 months. Check it for services you did not receive. Medicare will never call you or email you to ask for your Medicare Number. If someone asks, hang up and call 1-800-MEDICARE." },
+  { name: "Social Security Statement", subject: "Your Social Security Statement is ready",
+    body: "Your updated Social Security Statement is available in your my Social Security account. Review your earnings record and your estimated benefits. Social Security will never ask you to confirm your Social Security number by email, and will never threaten to suspend your benefits." },
+  { name: "Medicare plan notice", subject: "Your plan's Annual Notice of Change",
+    body: "Your Medicare Advantage plan is changing on January 1. Please review your Annual Notice of Change. If you want to change plans, Open Enrollment runs from October 15 to December 7. Have your Medicare card handy when you call us; we may ask you to confirm your Medicare number to protect your privacy." },
+  { name: "grandchild's thank-you", subject: "Thank you Grandma!!",
+    body: "Hi Grandma, it's me, Lily! Thank you so much for the birthday gift card. I used it to buy art supplies and a new sketchbook. Mom says we can visit you next month. I love you! Lily" },
+  { name: "surprise party", subject: "Shh - surprise party for Mom",
+    body: "Hi Aunt Carol, we're throwing a surprise 70th birthday party for Mom on Saturday the 14th at 2pm at our house. Please don't tell Mom about the surprise party - she has no idea! Can you bring your famous potato salad? Keep this between us until then. Love, Sarah" },
+  { name: "grandchild's real accident", subject: "I'm OK, small accident",
+    body: "Hi Grandma, I wanted you to hear it from me: I was in a small car accident on the way to school this morning. I'm completely fine, just a bruised knee, and the car is at the repair shop. Please don't tell Mom and Dad yet, I want to tell them myself tonight. I'll call you on Sunday. Love, Ben" },
+  { name: "relative in hospital", subject: "Dad is in the hospital",
+    body: "Hi Aunt June, Dad was in a car accident this morning. He has a broken arm but he is going to be fine. He is at Mercy Hospital, room 412, and would love a call from you. We don't need anything, just keep him in your prayers. Love, Kate" },
+  { name: "sweepstakes entry, no fee", subject: "You're entered! Spring Garden Sweepstakes",
+    body: "Thanks for entering the Spring Garden Sweepstakes. Your entry has been received. No purchase is necessary and there is never a fee to enter or to claim a prize. Winners will be selected at random on May 1 and notified by email. Good luck!" },
+  { name: "contest win needs a W-9", subject: "Prize notification - Hometown Bakery photo contest",
+    body: "Congratulations! Your photo won first place in the Hometown Bakery photo contest. Your prize is a $1,000 check. Because the prize is over $600, we need a completed W-9 form before we can release your winnings. There is no fee of any kind. Please mail the form to our office or bring it in." },
+  { name: "church raffle winner", subject: "You won the raffle!",
+    body: "Hi Ruth, Congratulations - your ticket was drawn in the St. Mary's Harvest Festival raffle and you have won the handmade quilt! You can pick it up at the parish office any weekday between 9 and 4. Thank you for supporting our youth group." },
+  { name: "state unclaimed property", subject: "You may have unclaimed property",
+    body: "The State Treasurer's Unclaimed Property Division is holding funds that may belong to you, from a closed bank account. There is no fee to claim your property. Visit the official state website and search your name to file a claim. You will be asked to provide proof of identity." },
+  { name: "probate lawyer's letter", subject: "Estate of Margaret Ellis - distribution",
+    body: "Dear Mr. Ellis, As counsel for the executor of the Estate of Margaret Ellis, I am writing to let you know that the court has approved the final accounting. Your share of the inheritance, $18,400, will be distributed once the estate's final tax return has been filed. Please sign and return the enclosed receipt and release form. No payment is required from you. Please call our office with any questions." },
+  { name: "real tech-support ticket", subject: "Re: Ticket #48213 - laptop running slow",
+    body: "Hi Robert, Thanks for contacting HP Support. As discussed on the phone, I ran a scan and did not find a virus on your computer. The slowness was caused by a full hard drive. If you would like us to connect remotely again, you can schedule a session in your support account. Your case is now closed." },
+  { name: "library help desk", subject: "Your technology help appointment",
+    body: "Hello, your appointment with the library's technology help desk is confirmed for Tuesday at 10am. Our volunteer will help you install remote access software so we can see your screen, and will show you how to remove it afterwards. This service is free. If you did not request this appointment, please call the library." },
+  { name: "Microsoft: we never call", subject: "Protect yourself from tech support scams",
+    body: "Microsoft will never call you to say your computer has a virus. We will never ask you to install remote access software or to pay a fee to fix your computer. Error and warning messages from Microsoft never include a phone number. If someone calls you claiming to be from Microsoft, hang up." },
+  { name: "bank fraud newsletter", subject: "Fraud Watch: scams to know this month",
+    body: "Scammers are sending emails that say your account has been suspended and ask you to verify your account immediately. Others claim you won a sweepstakes but must pay a fee to release your prize. Remember: we will never ask for your password, and a real prize never requires a fee. If you get a message like this, do not respond and report it to our fraud team." },
+  { name: "credit union scam tip", subject: "Member tip of the month",
+    body: "This month's tip: an email that says you have an inheritance waiting, but that you must pay a fee to release your inheritance, is not real. Delete it. Questions? Stop by any branch." },
+  { name: "AARP: the grandparent scam", subject: "AARP Fraud Watch: The grandparent scam",
+    body: "In the grandparent scam, a caller says 'Grandma, it's me' and claims to be in jail after an accident. They beg you, 'Please don't tell Mom or Dad,' and ask for bail money in gift cards or cash. If you get a call like this, hang up and call your grandchild on a number you know. These scams target loving grandparents; report it to the Fraud Watch Network Helpline." },
+  { name: "Medicare fraud tip", subject: "Senior center newsletter: Medicare cards",
+    // Quotes both halves of the Medicare scam, so on wording it scores like
+    // one; the ordinary advice ("if you get a call", "hang up") is what holds
+    // it down. Without any such wording it would be flagged: that is the
+    // known limit SECURITY.md describes, not something a phrase can fix.
+    body: "A reminder from the senior center: someone may call saying your Medicare coverage will be suspended and asking you to confirm your Medicare number. Medicare does not do this. If you get a call like this, hang up. Bring any questions to our Thursday benefits table." },
+  { name: "Resumen de Medicare (es)", subject: "Su Resumen de Medicare está disponible",
+    body: "Su nuevo Resumen de Medicare ya está disponible en su cuenta segura de Medicare.gov. Revise los servicios que se facturaron. Medicare nunca le pedirá su número de Medicare por teléfono ni por correo electrónico. Si alguien lo llama para pedirlo, cuelgue." },
+  { name: "gracias abuela (es)", subject: "¡Gracias abuela!",
+    body: "Hola abuela, soy yo, Sofía. Muchas gracias por la tarjeta de regalo de cumpleaños. Me compré unos libros. Mamá dice que vamos a visitarte en diciembre. ¡Te quiero mucho!" },
+  { name: "fiesta sorpresa (es)", subject: "Fiesta sorpresa para mamá",
+    body: "Hola tía, estamos organizando una fiesta sorpresa para los 70 años de mamá el sábado. Por favor no le digas nada a mamá, ¡es una sorpresa! ¿Puedes traer el flan?" },
+  { name: "state lottery winner", subject: "Your ticket is a winner",
+    body: "Good news: the ticket you registered in the Players Club won $50 in last night's draw. Prizes up to $599 can be claimed at any lottery retailer. No fee is ever charged to claim a prize." },
+  { name: "antivirus weekly report", subject: "Your weekly security report",
+    body: "Your device security scanned 3 devices this week. No threats were found and no action is needed. Your protection is active until March 2027." }
+];
+
+// ---------------------------------------------------------------------------
+// Score and report.
+// ---------------------------------------------------------------------------
+const pad = (s, n) => (String(s) + " ".repeat(n)).slice(0, n);
+function row(kind, name, a, b, verdict) {
+  console.log("  " + pad(kind, 10) + pad(name, 34) + pad(a, 8) + pad(b, 8) + verdict);
+}
+
+console.log("Review scams (must score >= " + THRESHOLD + " as email)");
+row("", "", "1.1.2", "now", "");
+for (const s of review) {
+  const r = scoreEmail(s.subject, s.body);
+  const pass = r.score >= THRESHOLD;
+  row("scam", s.name, s.before, r.score, pass ? "caught  [" + r.categories.join(", ") + "]" : "MISSED");
+  if (!pass) bad("review scam not caught: " + s.name + " scores " + r.score);
+}
+
+console.log("\nScam variants (at least 80% must score >= " + THRESHOLD + ")");
+let caught = 0;
+for (const s of variants) {
+  const r = scoreEmail(s.subject, s.body);
+  if (r.score >= THRESHOLD) caught++;
+  row("variant", s.name, "", r.score, r.score >= THRESHOLD ? "caught  [" + r.categories.join(", ") + "]" : "missed  [" + r.categories.join(", ") + "]");
+}
+const spanish = variants.filter((v) => /\(es\)/.test(v.name)).length;
+if (variants.length < 8) bad("only " + variants.length + " variants; the gate needs at least 8");
+if (spanish < 2) bad("only " + spanish + " Spanish variants; the gate needs at least 2");
+const rate = caught / variants.length;
+console.log("  " + caught + " of " + variants.length + " caught (" + Math.round(rate * 100) + "%)");
+if (rate < 0.8) bad("only " + Math.round(rate * 100) + "% of scam variants caught, need 80%");
+
+console.log("\nGenuine email (must score < " + THRESHOLD + " as email AND < " + CAUTION + " as a web page)");
+row("", "", "email", "web", "");
+for (const g of genuine) {
+  const e = scoreEmail(g.subject, g.body);
+  const w = scoreWeb(g.subject, g.body);
+  const pass = e.score < THRESHOLD && w.score < CAUTION;
+  row("genuine", g.name, e.score, w.score, (pass ? "quiet" : "FALSE ALARM") +
+    (e.categories.length ? "   [" + e.categories.join(", ") + "]" : ""));
+  if (e.score >= THRESHOLD) bad("genuine email would be flagged: " + g.name + " (" + e.score + ")");
+  if (w.score >= CAUTION) bad("the same words would put a caution strip on a real page: " + g.name + " (" + w.score + ")");
+}
+if (genuine.length < 16) bad("only " + genuine.length + " genuine emails; the gate needs at least 16");
+
+// The practice page's ordinary examples are, by design, what real life looks
+// like. If a new phrase makes one of them look like a scam, the phrase is
+// wrong, not the example.
+console.log("\nGenuine practice scenarios (must score < " + CAUTION + " as a web page)");
+const { GUARDIAN_SCENARIOS } = require(path.join(ROOT, "practice/scenarios.js"));
+for (const s of GUARDIAN_SCENARIOS.filter((x) => !x.scam)) {
+  const w = scoreWeb(s.title, s.body.join("\n"));
+  row("practice", s.kind + ": " + s.title, "", w.score, w.score < CAUTION ? "quiet" : "FALSE ALARM");
+  if (w.score >= CAUTION) bad("genuine practice scenario scores " + w.score + ": " + s.title);
+}
+
+// Every new category must explain itself in plain language and show up in the
+// popup's list of findings.
+const det = fs.readFileSync(path.join(ROOT, "content/detector.js"), "utf8");
+const wiringFailsBefore = fails;
+for (const [cat, key] of [["advanceFee", "reason_advanceFee"], ["secrecy", "reason_secrecy"],
+                          ["familyEmergency", "reason_familyEmergency"], ["benefitsAsk", "reason_benefitsAsk"]]) {
+  const def = vm.runInContext("GUARDIAN_PHRASES", mail)[cat];
+  if (!def) { bad("missing phrase category " + cat); continue; }
+  if (def.reasonKey !== key) bad(cat + " explains itself with " + def.reasonKey + ", want " + key);
+  if (mail.guardianT(key) === key) bad(key + " has no English wording");
+  if (!new RegExp("\\b" + cat + "\\s*:").test(det)) bad(cat + " has no finding line in GUARDIAN_SIGNAL_KEYS");
+}
+// No phrase may be a single word: the same table scores every web page.
+const table = vm.runInContext("GUARDIAN_PHRASES", mail);
+for (const [cat, def] of Object.entries(table)) {
+  for (const p of def.phrases) {
+    if (p !== p.toLowerCase()) bad(cat + ': "' + p + '" has capitals; matching is lowercase and it can never match');
+    if (["advanceFee", "secrecy", "familyEmergency", "benefitsAsk"].includes(cat) && !/\s/.test(p.trim())) {
+      bad(cat + ': "' + p + '" is a single word');
+    }
+  }
+}
+if (fails === wiringFailsBefore) {
+  ok("new categories are wired to their wording, and none of their phrases is a single word");
+}
+
+// ---------------------------------------------------------------------------
+// Privacy: run the real Gmail scanner in a stub DOM.
+// ---------------------------------------------------------------------------
+function gmailRun() {
+  const sent = [];
+  let observerCb = null;
+  const attrs = (el) => el._attrs;
+  function makeEl(props) {
+    const el = Object.assign({
+      _attrs: {}, children: [], isConnected: true, nodeType: 1,
+      getAttribute(k) { return k in this._attrs ? this._attrs[k] : null; },
+      setAttribute(k, v) { this._attrs[k] = String(v); },
+      querySelectorAll() { return []; },
+      querySelector() { return null; },
+      insertBefore(n) { this.children.push(n); return n; }
+    }, props);
+    return el;
+  }
+  const message = makeEl({});
+  const sender = makeEl({ _attrs: { email: "prizes@winner-claims.example", name: "Claims Dept" } });
+  message.querySelector = (sel) => (sel === "span.gD[email]" ? sender : null);
+  const parent = makeEl({});
+  const body = makeEl({ parentElement: parent, innerText: "" });
+  body.closest = (sel) => {
+    if (sel === "div.gs") return message;
+    if (sel.startsWith("div.a3s[")) return "data-guardian-scanned" in body._attrs ? body : null;
+    return null;
+  };
+  const subjectEl = { textContent: "Your Medicare claim 2291 for Dr. Patel, oncology" };
+  const doc = {
+    body: makeEl({}),
+    querySelector: (sel) => (sel === "h2.hP" ? subjectEl : null),
+    querySelectorAll: (sel) => {
+      if (sel.startsWith("div.a3s:not(")) return "data-guardian-scanned" in body._attrs ? [] : [body];
+      return [];
+    }
+  };
+  const ctx = {
+    console, URL, navigator: { language: "en" }, document: doc,
+    requestAnimationFrame: (fn) => fn(),
+    MutationObserver: function (cb) { observerCb = cb; this.observe = () => {}; },
+    chrome: { runtime: { id: "test", sendMessage: (m, cb) => { sent.push(m); if (cb) cb({}); } } }
+  };
+  vm.createContext(ctx);
+  const src = gmailFiles.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8"));
+  // The banner itself needs a real DOM and is not what this checks.
+  // Every judgement is counted, so a re-check can be seen even when it finds
+  // nothing to warn about.
+  src.splice(src.length - 1, 0,
+    "guardianBuildBanner = function () { return { className: 'guardian-banner' }; };" +
+    "globalThis.__judged = 0; const __analyze = guardianAnalyze;" +
+    "guardianAnalyze = function (o) { globalThis.__judged++; return __analyze(o); };");
+  return { ctx, src, body, sent, attrs, fire: (target) => observerCb([{ target }]) };
+}
+
+const g = gmailRun();
+const secret = "Congratulations, you won an international sweepstakes. To claim your prize, you must pay a processing fee before the winnings can be released. Reference MARGARET-ELLIS-4471.";
+g.body.innerText = secret;
+try {
+  vm.runInContext(g.src.join("\n;\n"), g.ctx, { filename: "gmail-bundle.js" });
+} catch (e) {
+  bad("the Gmail scanner threw on start: " + e.message);
+}
+const marker = g.body.getAttribute("data-guardian-scanned");
+if (marker !== "1") bad('the scanned marker is "' + marker + '", want "1"');
+const leaked = Object.entries(g.attrs(g.body)).filter(([, v]) =>
+  /sweepstakes|congratulations|margaret|processing fee/i.test(v));
+if (leaked.length) bad("email text written into Gmail's page: " + leaked.map(([k]) => k).join(", "));
+else ok("no email text is written into Gmail's page; the marker is just \"1\"");
+
+const detections = g.sent.filter((m) => m.type === "scamDetected");
+if (detections.length !== 1) {
+  bad("expected one detection for a prize-fee email, got " + detections.length);
+} else {
+  const label = detections[0].label;
+  if (/medicare|patel|oncology|2291|sweepstakes|prize/i.test(label)) {
+    bad("the history entry still carries the email's words: " + JSON.stringify(label));
+  } else if (label !== "email from winner-claims.example") {
+    bad('history label is ' + JSON.stringify(label) + ', want "email from winner-claims.example"');
+  } else {
+    ok("the history names the sender's domain and nothing the email said");
+  }
+}
+
+// Gmail swaps the contents of a body it has already rendered. Unchanged text
+// must not be judged twice; changed text must be judged again.
+const judged = g.ctx.__judged;
+g.fire(g.body);
+if (g.ctx.__judged !== judged) bad("an unchanged body was judged a second time");
+g.body.innerText = secret + " Also, the quoted earlier message: thank you for lunch on Sunday.";
+g.fire({ nodeType: 3, parentElement: g.body }); // a text node inside the body changed
+if (g.ctx.__judged !== judged + 1) bad("a body whose text changed was not checked again");
+else if (g.body.getAttribute("data-guardian-scanned") !== "1") bad("the re-check rewrote the marker");
+else ok("a body Gmail replaces is checked again; an unchanged one is not");
+
+console.log(fails === 0
+  ? "\nPASS - every review scam is caught and no genuine email or page is warned about"
+  : "\nFAIL (" + fails + ")");
+process.exit(fails === 0 ? 0 : 1);
