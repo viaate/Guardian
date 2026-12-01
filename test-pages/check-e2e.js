@@ -48,9 +48,39 @@ const dismissBtn = (frame) => {
 
     top.click(dismissBtn(top), true); // the person
     await settle(80);
-    check(JSON.stringify(B.store.guardianDismissals) === '{"scam-example.top":1}' && !B.badge.get(1),
-      "the person's click softens the site once and takes the red mark off",
+    // The review: the button on the page only closes the warning. A lasting
+    // "this site is fine" is said in the popup, and the red mark stays until
+    // then (or until the person leaves the page).
+    check(top.banners().length === 0 && !B.store.guardianDismissals && B.badge.get(1) === "!",
+      "the person's click closes the warning, remembers nothing, and leaves the red mark",
       "after the person's click: " + JSON.stringify(B.store.guardianDismissals) + ", badge " + JSON.stringify(B.badge.get(1)));
+    await fire(B, 1, { status: "complete" }); // an advert reloading in the page
+    check(B.badge.get(1) === "!", "...and the mark survives the page reloading a frame",
+      "the mark went at the next load after the person closed the warning");
+
+    t = await navigate(B, 1, [{ url: URL1 }]);
+    top = t.frames[0];
+    check(top.banners().length === 1 && top.strips().length === 0,
+      "next visit: the full warning again",
+      "next visit: " + top.banners().length + " warnings, " + top.strips().length + " strips");
+
+    // "This website is not a scam", in the popup, naming the site, after a
+    // confirmation: that is the lasting decision now.
+    p = await openPopup(B, 1);
+    check(p.answer() === "flagged" && !p.els["silence-btn"].hidden &&
+        p.els["silence-btn"].textContent === "This website is not a scam",
+      "the popup on the warned page offers \"This website is not a scam\"",
+      "the popup offered " + JSON.stringify(p.els["silence-btn"].hidden ? "(nothing)" : p.els["silence-btn"].textContent));
+    await p.els["silence-btn"].click();
+    check(p.els["silence-confirm-text"].textContent.includes("scam-example.top") &&
+        p.els["silence-yes"].textContent === "Yes, I am sure",
+      "...it asks first, naming the site",
+      "the confirmation said " + JSON.stringify(p.els["silence-confirm-text"].textContent));
+    await p.els["silence-yes"].click();
+    await settle(80);
+    check(JSON.stringify(B.store.guardianDismissals) === '{"scam-example.top":1}' && !B.badge.get(1),
+      "...and once confirmed, the site is softened and the red mark goes",
+      "after the popup's not-a-scam: " + JSON.stringify(B.store.guardianDismissals) + ", badge " + JSON.stringify(B.badge.get(1)));
 
     t = await navigate(B, 1, [{ url: URL1 }]);
     top = t.frames[0];
@@ -59,7 +89,8 @@ const dismissBtn = (frame) => {
       "next visit: " + top.banners().length + " warnings, " + top.strips().length + " strips");
 
     p = await openPopup(B, 1);
-    check(!p.els["silence-btn"].hidden, "the popup offers to stop the reminders",
+    check(!p.els["silence-btn"].hidden && p.els["silence-btn"].textContent === "Stop the reminders on this website",
+      "the popup offers to stop the reminders",
       "the popup does not offer to stop the reminders");
     await p.els["silence-btn"].click();
     await p.els["silence-yes"].click();
@@ -94,11 +125,25 @@ const dismissBtn = (frame) => {
     check(t2.frames[0].banners().length === 0 && (await p.press()) === "ok",
       "another form on docs.google.com is left alone", "another Google Form was warned about");
 
+    // The same form reached with Google's share tag, or with the trailing
+    // dot of a fully qualified name, is the same reported form.
+    for (const variant of [A + "?usp=sf_link", A.replace("docs.google.com", "docs.google.com.")]) {
+      const tv = await navigate(B, 9, [{ url: variant, text: "Please enter your bank password." }]);
+      const pv = await openPopup(B, 9);
+      check(tv.frames[0].banners().length === 1 && pv.answer() === "flagged",
+        "the reported form is still warned about at " + variant.replace("https://", ""),
+        variant + " slipped past the report: " + tv.frames[0].banners().length + " warnings, popup " + pv.answer());
+    }
+
+    // Closing the warning on the page leaves the report doing its job. It
+    // used to soften the next visit, while the popup still said "You
+    // reported this page" (review audit).
     t.frames[0].click(dismissBtn(t.frames[0]), true);
     await settle(80);
-    check(JSON.stringify(B.store.guardianDismissals) === JSON.stringify({ [A]: 1 }),
-      "dismissing it is remembered for that form only",
-      "the dismissal was stored as " + JSON.stringify(B.store.guardianDismissals));
+    t = await navigate(B, 4, [{ url: A, text: "Please enter your bank password." }]);
+    check(!B.store.guardianDismissals && t.frames[0].banners().length === 1 && B.badge.get(4) === "!",
+      "closing the warning on a reported page leaves the report in force",
+      "after closing it: " + JSON.stringify(B.store.guardianDismissals) + ", " + t.frames[0].banners().length + " warnings");
   }
 
   // --- 3. one tenant of a shared host cannot quiet another ------------------
@@ -106,9 +151,15 @@ const dismissBtn = (frame) => {
   {
     const listed = "https://storage.googleapis.com/bucket-b/login.html";
     const B = makeBrowser({ feedCache: { openphish: { hosts: [], urls: [listed], pages: [], at: Date.now(), v: 2 } } });
-    const t = await navigate(B, 6, [{ url: "https://storage.googleapis.com/bucket-a/alert.html" }]);
-    t.frames[0].click(dismissBtn(t.frames[0]), true);
+    await navigate(B, 6, [{ url: "https://storage.googleapis.com/bucket-a/alert.html" }]);
+    const pa = await openPopup(B, 6);
+    await pa.els["silence-btn"].click();
+    await pa.els["silence-yes"].click();
     await settle(80);
+    check(JSON.stringify(B.store.guardianDismissals) ===
+        JSON.stringify({ "https://storage.googleapis.com/bucket-a/alert.html": 1 }),
+      "\"not a scam\" in the popup on a shared host is kept to that one page",
+      "the popup stored " + JSON.stringify(B.store.guardianDismissals));
     const t2 = await navigate(B, 7, [{ url: listed, text: "Sign in" }]);
     const p = await openPopup(B, 7);
     check(t2.frames[0].banners().length === 1 && B.badge.get(7) === "!" && p.answer() === "flagged",
@@ -143,6 +194,25 @@ const dismissBtn = (frame) => {
     check(t.frames[0].banners().length === 1 && B.badge.get(8) === "!" && p.answer() === "flagged",
       "a fake sign-in window in a frame warns the whole tab, and the popup says so",
       "a credential frame: " + t.frames[0].banners().length + " top warnings, popup " + p.answer());
+    check(p.els["silence-btn"].hidden,
+      "...and the popup does not offer \"not a scam\" for the news site around it",
+      "the popup offered to soften the site around a fake sign-in frame");
+  }
+  {
+    // Under a trusted page, which does not draw a relayed warning, the frame
+    // warns inside itself. The red mark used to go at the first advert reload.
+    const B = makeBrowser();
+    const t = await navigate(B, 12, [
+      { url: "https://www.youtube.com/watch?v=abc", text: "An ordinary video page." },
+      { url: "https://evil-login.top/frame", frameId: 5, password: true, ancestors: ["https://www.youtube.com"],
+        text: "Sign in to your Microsoft account. Your computer is infected with a virus. Call Microsoft support now on 1-800-555-0142." }
+    ]);
+    const before = B.badge.get(12);
+    await fire(B, 12, { status: "loading" });
+    await fire(B, 12, { status: "complete" });
+    check(before === "!" && B.badge.get(12) === "!" && t.frames[1].banners().length === 1,
+      "a fake sign-in frame on a trusted page keeps the red mark through a reload in the page",
+      "trusted top with a credential frame: badge " + JSON.stringify(before) + " then " + JSON.stringify(B.badge.get(12)));
   }
   for (const [label, TOP, want] of [["a trusted page", "https://www.youtube.com/watch?v=abc", "ok"],
                                     ["an ordinary page", "https://news-example.test/story", "partial"]]) {
@@ -197,6 +267,69 @@ const dismissBtn = (frame) => {
     await fire(B2, 4, { status: "complete" });
     check(!B2.badge.get(4), "going somewhere Guardian cannot run clears it",
       "the red mark stayed on a page Guardian cannot see");
+  }
+
+  // --- 5b. an older whole-site report on a trusted site ------------------------
+  // Older versions saved a report of a page on a trusted site as the whole
+  // site's name. That is no longer honoured there (it would warn on every page
+  // of Google), and it used to be ignored without a word (review audit).
+  console.log("an older whole-site report on a trusted site");
+  {
+    const B = makeBrowser({ guardianUserBlocklist: ["docs.google.com"] });
+    const FORM = "https://docs.google.com/forms/d/e/OLD/viewform";
+    const t = await navigate(B, 23, [{ url: FORM, text: "A form about the bake sale." }]);
+    const p = await openPopup(B, 23);
+    const note = p.els["quiet-note"];
+    check(t.frames[0].banners().length === 0 && !note.hidden &&
+        note.textContent.includes("older version") && note.textContent.includes("docs.google.com") &&
+        !p.els["report-btn"].hidden,
+      "the popup says what happened to it, and offers to report this page",
+      "old report: " + t.frames[0].banners().length + " warnings, note " +
+        JSON.stringify(note.hidden ? "(hidden)" : note.textContent));
+  }
+
+  // --- 6. the on-device AI cannot take a caution away --------------------------
+  // The review: keep the rules' caution when the model says "safe". The
+  // scanner used to let a "safe" lift the caution when the score it had been
+  // asked about was low - but the answer arrives seconds later, about a page
+  // that may have changed. A page that looked mild when asked, then showed its
+  // real content, lost its new caution to the old "safe" and could not get one
+  // back on that visit (review audit).
+  console.log("the on-device AI cannot take a caution away");
+  {
+    const B = makeBrowser();
+    const held = [];
+    B.hooks.aiReply = (msg, reply) => held.push(reply);
+    const t = await navigate(B, 20, [{ url: "https://news-example.test/notice", timers: true,
+      text: "Urgent: your account will be closed. Verify your identity now." }]);
+    const top = t.frames[0];
+    const asked = held.length;
+    top.body._text = "Your computer is infected. Act now.";
+    top.mutate();
+    await settle(80);
+    const stripUp = top.strips().length === 1;
+    for (const reply of held) reply({ verdict: "safe" });
+    await settle(80);
+    check(asked === 1 && stripUp && top.strips().length === 1 && top.banners().length === 0,
+      "a late \"safe\" about the milder page leaves the caution the page earned since",
+      "asked " + asked + " times, caution before " + stripUp + ", after " + top.strips().length);
+  }
+
+  // --- 7. the warning names the risk ------------------------------------------
+  // The review: on a page asking for a password over plain http, the caution
+  // said only "this page might not be safe".
+  console.log("the warning names the risk");
+  {
+    const B = makeBrowser();
+    B.hooks.aiReply = (msg, reply) => reply({ verdict: "safe" });
+    const t = await navigate(B, 21, [{ url: "http://login-example.test/signin", password: true,
+      text: "Sign in to continue." }]);
+    const top = t.frames[0];
+    const strip = top.strips()[0];
+    const said = strip ? strip.textContent : "";
+    check(said.includes("unencrypted connection") && said.includes("Close the page before entering it"),
+      "a password box on a plain http page: the caution says why, and stays after the AI says safe",
+      "the http password page showed " + JSON.stringify(said) + " (" + top.banners().length + " full warnings)");
   }
 
   console.log(fails === 0

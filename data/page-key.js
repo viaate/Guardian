@@ -19,6 +19,12 @@ const GUARDIAN_FRAGMENT_APP_HOSTS = ["mail.google.com"];
 // (no path, no query) - a homepage can never be listed, reported or dismissed
 // one page at a time, because on these hosts it IS the whole site - and for the
 // fragment apps above.
+//
+// The host is written without the trailing dot of a fully qualified name.
+// It used to be taken from u.origin, which keeps the dot, so a report on
+// https://docs.google.com/forms/... did not cover the very same form opened
+// as https://docs.google.com./forms/... - while the trust check, which drops
+// the dot, still treated that address as Google and scanned nothing there.
 function guardianPageKey(href) {
   let u;
   try {
@@ -35,7 +41,41 @@ function guardianPageKey(href) {
   }
   const path = u.pathname.replace(/\/+$/, "");
   if (!path && !u.search) return "";
-  return u.origin.toLowerCase() + path + u.search;
+  return u.protocol + "//" + host + (u.port ? ":" + u.port : "") + path + u.search;
+}
+
+// The page key without its query, when the path alone already names the page:
+// two or more path segments (docs.google.com/forms/d/e/ID/viewform,
+// sites.google.com/view/name, storage.googleapis.com/bucket/file). There, what
+// follows the "?" is extra: a share tag (?usp=sf_link), a pre-filled email
+// address, a signed-link token. With fewer segments the query may be what
+// names the page (drive.google.com/open?id=..., google.com/url?q=...,
+// mediafire.com/?k3j2h1x9q), so the full key is kept.
+//
+// The person's own decisions (reports, and "not a scam" from the popup) are
+// stored under this key. Kept whole, a report saved the victim's pre-filled
+// email address or a token on the computer, and the same page reached with any
+// other query - ?usp=sf_link, which Google adds to every shared form link - was
+// no longer covered by it.
+function guardianPageKeyCore(href) {
+  const key = guardianPageKey(href);
+  const q = key.indexOf("?");
+  if (q < 0) return key;
+  const base = key.slice(0, q);
+  const path = base.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, "");
+  return path.split("/").filter(Boolean).length >= 2 ? base : key;
+}
+
+// Every stored form that names this page: its full key, and its core key when
+// that differs. A stored entry covers this address if it equals either one.
+// So an entry without a query (a report, or a feed listing given without one)
+// also covers the same page reached with tracking or pre-filled parameters,
+// while an entry that does carry a query still matches only that exact query.
+function guardianPageKeysFor(href) {
+  const key = guardianPageKey(href);
+  if (!key) return [];
+  const core = guardianPageKeyCore(href);
+  return core && core !== key ? [key, core] : [key];
 }
 
 // Must a verdict about one page on this host stay about that one page? True for

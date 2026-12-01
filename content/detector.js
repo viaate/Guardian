@@ -1052,7 +1052,7 @@ function guardianIsRealClick(e) {
 // The cover drawn over a neutralized advert. The caller positions it.
 // It always names the destination, so the person can check our claim, and it
 // always offers a one-click undo.
-function guardianBuildAdCover(destHost, kind, onUndo) {
+function guardianBuildAdCover(destHost, kind, onUndo, siteHost) {
   const cover = document.createElement("div");
   cover.className = "guardian-adcover";
 
@@ -1074,6 +1074,10 @@ function guardianBuildAdCover(destHost, kind, onUndo) {
   const undo = document.createElement("button");
   undo.className = "guardian-adcover-undo";
   undo.textContent = guardianT("adblock_undo");
+  // What the button does beyond putting this one back, said where the
+  // person can read it before pressing (the review asked that undo say
+  // what it restores).
+  if (siteHost) undo.title = guardianT("adblock_undo_title", { host: siteHost });
   undo.addEventListener("click", (e) => {
     // The undo switches the advert shield off for this site, so the advert's
     // own page must not be able to press it for the person.
@@ -1203,8 +1207,11 @@ function guardianBuildBanner(reason, mode, context) {
   const actions = document.createElement("div");
   actions.className = "guardian-banner-actions";
 
+  // Held by reference: which of these two was pressed is decided by WHICH
+  // ELEMENT it is, never by its class name (see onGuardianClick below).
+  let closeBtn = null;
   if (mode !== "inline") {
-    const closeBtn = document.createElement("button");
+    closeBtn = document.createElement("button");
     closeBtn.className = "guardian-btn-primary";
     closeBtn.textContent = guardianT("banner_close");
     closeBtn.addEventListener("click", guardianCloseThisPage);
@@ -1228,19 +1235,17 @@ function guardianBuildBanner(reason, mode, context) {
     banner.__guardianDismissed = true;
     banner.remove();
     if (banner.__guardianRelease) banner.__guardianRelease();
-    // Dismissing IS the person telling us we got it wrong. Log it as a
-    // false positive and, for full-page website warnings, remember this
-    // site so Guardian stops warning on it. (Remote-tool cautions and the
-    // demo never remember, email dismissals only log, and a caller can pass
-    // remember:false for a warning that is not about the site it is drawn
-    // on - one relayed from a sub-frame. The hostname is still sent then, so
-    // the worker can take the red mark off this tab.)
+    // Closing the warning is logged as a possible false positive, and that is
+    // all. It changes nothing lasting: not how Guardian treats this site next
+    // time, and not the red mark on the toolbar button. This button sits in a
+    // page the scam controls, which can relabel it or move it under the
+    // person's mouse; a lasting "this site is fine" is said in the toolbar
+    // popup instead, which names the site and which no page can reach.
     try {
       chrome.runtime.sendMessage({
         type: "reportMistake",
         hostname: context.hostname || "",
         source: context.source || "website",
-        remember: mode === "page" && !!context.hostname && context.remember !== false,
         reason
       });
     } catch (e) {
@@ -1304,19 +1309,26 @@ function guardianBuildBanner(reason, mode, context) {
       // nothing to release
     }
   };
+  //
+  // Which button was pressed is decided by the element itself: is the click
+  // on (or inside) the very button Guardian made? It used to be decided by
+  // class name, and the page can rename classes. A scam page swapped the two
+  // names on Guardian's own buttons, so a real click on "Close this page"
+  // ran "This is not a scam"; or it put an invisible element of its own with
+  // the dismiss class inside the warning, and any real click on it counted.
   function onGuardianClick(e) {
-    const t =
-      e.target && e.target.closest
-        ? e.target.closest(".guardian-btn-primary, .guardian-btn-secondary")
-        : null;
-    if (!t || !banner.contains(t)) return;
+    const t = e.target;
+    const hit = [closeBtn, dismissBtn].find(
+      (b) => b && t && (b === t || (typeof b.contains === "function" && b.contains(t)))
+    );
+    if (!hit || !banner.contains(hit)) return;
     e.stopImmediatePropagation();
     e.preventDefault();
     // A click the page's own script made up is swallowed here and goes no
     // further: not to this handler's actions, and not to the button's own
     // listener either.
     if (!guardianIsRealClick(e)) return;
-    if (t.classList.contains("guardian-btn-primary")) guardianCloseThisPage();
+    if (hit === closeBtn) guardianCloseThisPage();
     else dismissBtn.__guardianRun();
   }
   window.addEventListener("click", onGuardianClick, true);

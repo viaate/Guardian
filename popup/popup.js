@@ -780,6 +780,15 @@ adShieldToggle.addEventListener("change", async () => {
 // quiet used to be offered on the page's own reminder strip, where a scam
 // page's script could click it and switch Guardian off for good without the
 // person touching anything.
+//
+// The same smaller control has one more use: on a page Guardian is warning
+// about right now, "This website is not a scam". That is the lasting version
+// of the button on the warning itself, which now only closes the warning: the
+// external review asked that a decision about how Guardian treats a site
+// from now on be made here, where the site is named and no page can reach,
+// not inside the page the scam controls. It asks before acting, and it is
+// offered only where it would change the warning (the page's own finding,
+// not a listed page, not a page asking for a password).
 // ---------------------------------------------------------------------------
 
 const quietNote = document.getElementById("quiet-note");
@@ -790,6 +799,15 @@ const silenceYes = document.getElementById("silence-yes");
 const silenceNo = document.getElementById("silence-no");
 let siteState = "none";   // "reported" | "soft" | "quiet" | "none"
 let siteScope = "site";   // "page" | "site"
+// What the smaller control does when pressed: "silence" (stop the reminders,
+// in the softened state) or "soften" ("This website is not a scam", on a page
+// Guardian is warning about).
+let guardianDecision = "silence";
+// Known once the worker has answered about this site (renderQuiet), and about
+// this tab (renderTabFlag); the "not a scam" offer needs both.
+let guardianSiteKnown = false;
+let guardianNoPageHere = false;
+let guardianTabSoftenable = false;
 
 // On a website many people share, or a big trusted one, every decision in this
 // popup covers one page. The wording has to say so: "Guardian will not warn you
@@ -815,7 +833,8 @@ async function guardianSiteState(url) {
     return {
       state: r.state,
       scope: r.scope === "page" ? "page" : "site",
-      host: typeof r.host === "string" ? r.host : ""
+      host: typeof r.host === "string" ? r.host : "",
+      oldReport: r.oldReport === true
     };
   } catch (e) {
     return none;
@@ -825,6 +844,19 @@ async function guardianSiteState(url) {
 function guardianHideSilence() {
   silenceBtn.hidden = true;
   silenceConfirm.hidden = true;
+}
+
+// Offer "This website is not a scam" on a page Guardian is warning about,
+// once both answers are in, and only where it would change the warning: the
+// page's own finding (softenable), nothing already decided about this site,
+// and a page that can be named on its own (not a trusted homepage, not Gmail).
+function guardianOfferNotScam() {
+  if (!guardianSiteKnown || !guardianTabFlagged || !guardianTabSoftenable) return;
+  if (siteState !== "none" || guardianNoPageHere || guardianFlagWithdrawn) return;
+  if (!silenceConfirm.hidden) return; // the person is already answering it
+  guardianDecision = "soften";
+  silenceBtn.textContent = guardianT(guardianScopedKey("popup_notscam"));
+  silenceBtn.hidden = false;
 }
 
 // Bumped when the person's own action (Report, undo, silence) has changed what
@@ -869,6 +901,8 @@ async function renderQuiet() {
   // The homepage of a trusted or shared host, or any Gmail view: no single
   // page here can be reported, remembered or silenced (see page-key.js).
   const noPage = guardianNoPageToReport(url);
+  guardianNoPageHere = noPage;
+  guardianSiteKnown = true;
 
   if (siteState === "reported") {
     quietNote.textContent = guardianT(
@@ -887,6 +921,7 @@ async function renderQuiet() {
     // a scam is a different, stronger action, and it is what the button offers
     // once this site is back to normal.
     reportBtn.textContent = guardianT(guardianScopedKey("popup_quiet_undo"));
+    guardianDecision = "silence";
     silenceBtn.textContent = guardianT(guardianScopedKey("popup_silence"));
     // The worker refuses to silence a page that has no page key, so offering
     // it there would only end in "That did not work".
@@ -894,6 +929,13 @@ async function renderQuiet() {
     guardianApplyConclusive();
   } else {
     reportBtn.textContent = guardianT("popup_report");
+    // A report of this whole site saved by an older Guardian, which is no
+    // longer honoured on a trusted or shared site: say so instead of acting
+    // as if nothing had ever been reported.
+    if (st.oldReport) {
+      quietNote.textContent = guardianT("popup_old_report", { host: siteHost });
+      quietNote.hidden = false;
+    }
   }
 
   // The homepage of a trusted or shared site can never be reported: that
@@ -912,11 +954,18 @@ async function renderQuiet() {
       quietNote.hidden = false;
     }
   }
+  guardianOfferNotScam();
 }
 
 silenceBtn.addEventListener("click", () => {
   silenceBtn.hidden = true;
-  silenceText.textContent = guardianT(guardianScopedKey("popup_silence_confirm"), { host: siteHost });
+  const soften = guardianDecision === "soften";
+  silenceText.textContent = guardianT(
+    guardianScopedKey(soften ? "popup_notscam_confirm" : "popup_silence_confirm"),
+    { host: siteHost }
+  );
+  silenceYes.textContent = guardianT(soften ? "popup_notscam_yes" : "popup_silence_yes");
+  silenceNo.textContent = guardianT(soften ? "popup_notscam_no" : "popup_silence_no");
   silenceYes.disabled = false;
   silenceNo.disabled = false;
   silenceConfirm.hidden = false;
@@ -938,15 +987,16 @@ silenceNo.addEventListener("click", () => {
 
 silenceYes.addEventListener("click", async () => {
   const host = siteHost;
+  const soften = guardianDecision === "soften";
   silenceYes.disabled = true;
   silenceNo.disabled = true;
   try {
     const tab = await currentTab();
-    // The url, because on a trusted or shared host the silence is kept to
+    // The url, because on a trusted or shared host the decision is kept to
     // this one page; the tabId, so the worker clears this tab's red flag.
     guardianRequireOk(
       await chrome.runtime.sendMessage({
-        type: "silenceSite",
+        type: soften ? "softenSite" : "silenceSite",
         hostname: host,
         url: (tab && tab.url) || "",
         tabId: tab && tab.id
@@ -969,7 +1019,10 @@ silenceYes.addEventListener("click", async () => {
   // stays hidden this once.
   await renderQuiet();
   quietNote.hidden = true;
-  reportDone.textContent = guardianT(guardianScopedKey("popup_silence_done"), { host });
+  reportDone.textContent = guardianT(
+    guardianScopedKey(soften ? "popup_notscam_done" : "popup_silence_done"),
+    { host }
+  );
   reportDone.hidden = false;
   // The message, not the undo button below it: a stray Enter must not undo
   // what the person just confirmed.
@@ -1011,7 +1064,9 @@ async function renderTabFlag() {
       return;
     }
     guardianTabFlagged = true;
+    guardianTabSoftenable = r.softenable === true;
     guardianApplyConclusive();
+    guardianOfferNotScam();
     if (guardianPressed || guardianFlagWithdrawn) return;
     const reason = String(r.reason || "").slice(0, 400) || guardianT("reason_generic");
     guardianAnswerSignals = [];

@@ -35,16 +35,29 @@ if (everyButton.length !== 2 + SOFT_ONLY.length) bad("an unexpected extra button
 if (!/<button id="silence-btn"[^>]*\bhidden\b/.test(html)) bad("the silence button is not hidden by default");
 if (!/<div id="silence-confirm"[^>]*\bhidden\b/.test(html)) bad("the silence confirmation is not hidden by default");
 if (html.includes("quiet-undo")) bad("a second action button is back");
-// Only the soft state may reveal it (check-popup-verdicts.js runs this).
-if ((js.match(/silenceBtn\.hidden = false/g) || []).length !== 2) {
-  bad("the silence button is revealed somewhere other than the soft state and its 'No'");
+// Only the soft state, its 'No', and the "This website is not a scam" offer
+// on a warned page may reveal it (check-popup-verdicts.js and check-e2e.js run
+// these). The offer has to stay behind guardianOfferNotScam's conditions.
+if ((js.match(/silenceBtn\.hidden = false/g) || []).length !== 3) {
+  bad("the silence button is revealed somewhere other than the soft state, its 'No' and the not-a-scam offer");
+}
+{
+  const offer = js.slice(js.indexOf("function guardianOfferNotScam"));
+  // Up to the function's closing brace at the start of a line.
+  const end = offer.search(/^}/m);
+  const body = end > 0 ? offer.slice(0, end) : "";
+  for (const cond of ["guardianTabFlagged", "guardianTabSoftenable", 'siteState !== "none"', "guardianNoPageHere"]) {
+    if (!body.includes(cond)) bad("the not-a-scam offer no longer checks " + cond);
+  }
+  if (!body.includes("silenceBtn.hidden = false")) bad("the not-a-scam offer is not where the button is revealed");
 }
 
 for (const [name, frag] of [
   ["state helper", "async function guardianSiteState"],
   ["state comes from the worker", 'type: "siteState"'],
   ["soft state", "popup_soft_here"],
-  ["silencing asks the worker", 'type: "silenceSite"'],
+  ["silencing asks the worker", '"silenceSite"'],
+  ["not-a-scam asks the worker", '"softenSite"'],
   ["quiet label", "popup_quiet_undo"],
   ["reported label", "popup_report_undo"],
   ["neutral label", 'guardianT("popup_report")'],

@@ -39,7 +39,8 @@ const GUARDIAN_STRINGS = {
     adblock_badge_ad: "This is an advert, not the download",
     adblock_title: "Guardian turned this button off. It is an advert, not this site's download.",
     adblock_dest: "This button goes to: {host}",
-    adblock_undo: "This was the real download",
+    adblock_undo: "This was the real download: put it back",
+    adblock_undo_title: "Puts this button back, and Guardian stops covering buttons on {host}.",
 
     // The fake-download shield's off switch, and the count of times the
     // person had to correct it.
@@ -82,6 +83,9 @@ const GUARDIAN_STRINGS = {
 
     // Soft caution strip (page MIGHT be a scam, not sure)
     caution_text: "Guardian: this page might not be safe. Be careful, and do not enter your password or personal information unless you are sure you trust it.",
+    // The external review: on a page asking for a password over plain http,
+    // the caution never named the one risk a reader could act on.
+    caution_insecure_password: "Guardian: this page asks for a password over an unencrypted connection (no padlock). Close the page before entering it.",
     caution_dismiss: "OK, got it",
     // Shown instead of the full-page warning once the person has told
     // Guardian that this website is fine.
@@ -107,6 +111,7 @@ const GUARDIAN_STRINGS = {
     signal_digits: "The address has numbers mixed into the name",
     signal_password: "This page is asking for a password",
     signal_insecure: "The connection is not private (no padlock)",
+    signal_adcover: "Guardian covered a download button here that leads to another website ({host})",
     signal_virus: "It claims your computer has a virus",
     signal_threats: "It threatens you with arrest, fines, or losing your account",
     signal_credentials: "It wants your password or personal details",
@@ -142,7 +147,7 @@ const GUARDIAN_STRINGS = {
     answer_scam_main: "This is a SCAM.",
     answer_scam_sub: "Close this page. Do not type anything. Do not call any numbers.",
     answer_ok_main: "This page looks OK.",
-    answer_ok_sub: "We found no signs of a scam. Still, never type a password after clicking a link someone sent you.",
+    answer_ok_sub: "We found no signs of a scam on this page. This covers only the page you are on now, not the link that brought you here. Still, never type a password after clicking a link someone sent you.",
     answer_careful_main: "Be careful.",
     answer_careful_sub: "This page shows warning signs. If you were not expecting it, close it.",
     answer_signin_main: "Do not sign in here.",
@@ -195,6 +200,18 @@ const GUARDIAN_STRINGS = {
     popup_silence_yes: "Yes, stop warning me here",
     popup_silence_no: "No, keep the reminders",
     popup_silence_done: "Done. Guardian will not warn you on {host}. You can undo this here.",
+    // "This is not a scam" as a lasting decision. It used to be made by the
+    // button on the warning itself, inside the page; it is made here now, where
+    // the site it applies to is named and no page can press it.
+    popup_notscam: "This website is not a scam",
+    popup_notscam_page: "This page is not a scam",
+    popup_notscam_confirm: "From now on, Guardian will show only a small reminder on {host} instead of the full warning. Only do this if you know this website. Are you sure?",
+    popup_notscam_confirm_page: "From now on, Guardian will show only a small reminder on this page of {host} instead of the full warning. Only do this if you know this page. Are you sure?",
+    popup_notscam_yes: "Yes, I am sure",
+    popup_notscam_no: "No, keep warning me",
+    popup_notscam_done: "Done. Guardian will show only a small reminder on {host}. You can undo this here.",
+    popup_notscam_done_page: "Done. Guardian will show only a small reminder on this page of {host}. You can undo this here.",
+    popup_old_report: "An older version of Guardian saved your report of all of {host}. On big websites like this one, Guardian now warns about single pages only. If this page is a scam, report it again below.",
     // On a website many people share (or a big trusted one), the popup's
     // decisions cover one page. Saying "{host}" there told the person a whole
     // shared website was now unwatched.
@@ -265,7 +282,8 @@ const GUARDIAN_STRINGS = {
     adblock_badge_ad: "Esto es un anuncio, no la descarga",
     adblock_title: "Guardian desactivó este botón. Es un anuncio, no la descarga de este sitio.",
     adblock_dest: "Este botón lleva a: {host}",
-    adblock_undo: "Esta era la descarga real",
+    adblock_undo: "Esta era la descarga real: devolverla",
+    adblock_undo_title: "Devuelve este botón, y Guardian deja de tapar botones en {host}.",
 
     // Interruptor del escudo de descargas falsas
     popup_report: "Reportar esta página como estafa",
@@ -299,6 +317,7 @@ const GUARDIAN_STRINGS = {
 
     // Aviso suave (la página PODRÍA ser una estafa, no es seguro)
     caution_text: "Guardian: esta página podría no ser segura. Tenga cuidado y no escriba su contraseña ni datos personales a menos que confíe en ella.",
+    caution_insecure_password: "Guardian: esta página pide una contraseña por una conexión sin cifrar (sin candado). Cierre la página antes de escribirla.",
     caution_dismiss: "Entendido",
     // Se muestra en lugar del aviso de pantalla completa cuando la persona ya
     // ha dicho que este sitio está bien.
@@ -322,6 +341,7 @@ const GUARDIAN_STRINGS = {
     signal_digits: "La dirección tiene números mezclados en el nombre",
     signal_password: "Esta página pide una contraseña",
     signal_insecure: "La conexión no es privada (sin candado)",
+    signal_adcover: "Guardian tapó un botón de descarga aquí que lleva a otro sitio ({host})",
     signal_virus: "Dice que su computadora tiene un virus",
     signal_threats: "Lo amenaza con arresto, multas o perder su cuenta",
     signal_credentials: "Quiere su contraseña o sus datos personales",
@@ -354,7 +374,7 @@ const GUARDIAN_STRINGS = {
     answer_scam_main: "Esto es una ESTAFA.",
     answer_scam_sub: "Cierre esta página. No escriba nada. No llame a ningún número.",
     answer_ok_main: "Esta página se ve bien.",
-    answer_ok_sub: "No encontramos señales de estafa. Aun así, nunca escriba una contraseña después de hacer clic en un enlace que alguien le envió.",
+    answer_ok_sub: "No encontramos señales de estafa en esta página. Esto solo cubre la página en la que está ahora, no el enlace que lo trajo aquí. Aun así, nunca escriba una contraseña después de hacer clic en un enlace que alguien le envió.",
     answer_careful_main: "Tenga cuidado.",
     answer_careful_sub: "Esta página muestra señales de advertencia. Si usted no la esperaba, ciérrela.",
     answer_signin_main: "No inicie sesión aquí.",
@@ -394,6 +414,15 @@ const GUARDIAN_STRINGS = {
     popup_silence_yes: "Sí, dejar de advertirme aquí",
     popup_silence_no: "No, mantener los recordatorios",
     popup_silence_done: "Listo. Guardian no le advertirá en {host}. Puede deshacerlo aquí.",
+    popup_notscam: "Este sitio no es una estafa",
+    popup_notscam_page: "Esta página no es una estafa",
+    popup_notscam_confirm: "A partir de ahora, Guardian mostrará solo un pequeño recordatorio en {host} en vez de la advertencia completa. Hágalo solo si conoce este sitio. ¿Está seguro?",
+    popup_notscam_confirm_page: "A partir de ahora, Guardian mostrará solo un pequeño recordatorio en esta página de {host} en vez de la advertencia completa. Hágalo solo si conoce esta página. ¿Está seguro?",
+    popup_notscam_yes: "Sí, estoy seguro",
+    popup_notscam_no: "No, seguir advirtiéndome",
+    popup_notscam_done: "Listo. Guardian mostrará solo un pequeño recordatorio en {host}. Puede deshacerlo aquí.",
+    popup_notscam_done_page: "Listo. Guardian mostrará solo un pequeño recordatorio en esta página de {host}. Puede deshacerlo aquí.",
+    popup_old_report: "Una versión anterior de Guardian guardó su reporte de todo {host}. En sitios grandes como este, Guardian ahora solo advierte sobre páginas concretas. Si esta página es una estafa, repórtela de nuevo abajo.",
     popup_silence_confirm_page: "Guardian dejará de advertirle en esta página de {host}, aunque parezca una estafa. ¿Está seguro?",
     popup_silence_done_page: "Listo. Guardian no le advertirá en esta página de {host}. Puede deshacerlo aquí.",
     popup_undo_done_page: "Gracias. Guardian dejará de avisarle sobre esta página de {host}.",

@@ -1,8 +1,11 @@
 # Guardian
 
 A Chrome extension that protects seniors from scam websites and scam emails
-with plain-language warnings. Everything runs locally in the browser: no
-server, no cloud AI, no browsing data ever leaves the machine.
+with plain-language warnings. Every check runs locally in the browser: no
+Guardian server, no cloud AI. The pages you visit and the emails you read are
+never sent anywhere. The only downloads are two public scam lists, and the
+only thing that can share an address is "Report to Google", when you choose
+it and after it shows you the address.
 
 ## What it does
 
@@ -19,9 +22,12 @@ server, no cloud AI, no browsing data ever leaves the machine.
     notification also fires.
   - MIGHT be a scam (suspicious but not certain): just a slim amber caution
     strip at the top of the page ("this page might not be safe, be
-    careful..."), which does NOT cover the page. If the on-device AI then
-    confirms it is a scam, the strip escalates to the full warning; if the
-    AI says it is safe, the strip goes away.
+    careful..."), which does NOT cover the page. A page asking for a
+    password over plain http gets its own wording that names the risk
+    ("asks for a password over an unencrypted connection"). If the on-device
+    AI then confirms it is a scam, the strip escalates to the full warning.
+    If the AI says it is safe, the strip stays: the AI reads text the page
+    wrote, so its answer can never take back the rules' own caution.
 - If the scam page forced itself into fullscreen (a common trick to hide
   the browser bar), Guardian kicks it back out of fullscreen
 - Remote-control tool sites (AnyDesk, TeamViewer, Chrome Remote Desktop
@@ -313,9 +319,13 @@ Measured against live data (not our own test cases): on the Tranco top 2,000
 legitimate sites the automatic detection wrongly flags 0.3%, and every one is
 a recognizable brand-family edge case, not a random site. See TODO.md.
 
-If Guardian ever gets it wrong, the small "This is not a scam" link on the
-warning both records the mistake and remembers the site so it stops warning
-there.
+If Guardian ever gets it wrong, "This is not a scam, show me the page" on
+the warning closes it and logs the mistake. It changes nothing lasting, and
+the red "!" on the toolbar button stays until you leave the page. To make
+Guardian gentler on a website from then on, click the Guardian button and
+choose "This website is not a scam": it names the site and asks before it
+changes anything. That choice lives in the toolbar button because a scam page
+controls everything inside itself, including the warning Guardian draws there.
 
 ## Project layout
 
@@ -335,5 +345,8 @@ there.
 ## Privacy
 
 - All detection happens inside the browser on this computer
-- No data is sent anywhere, ever
+- Nothing about the pages you visit or the emails you read is sent anywhere.
+  Guardian downloads two public scam lists every few hours (the request names
+  the list, never your page), and "Report to Google" opens Google's form only
+  when you choose it, after showing you the address it will share
 - Stats (counts and a short log) are stored locally in chrome.storage.local
