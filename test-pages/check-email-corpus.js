@@ -215,6 +215,15 @@ if (spanish < 2) bad("only " + spanish + " Spanish variants; the gate needs at l
 const rate = caught / variants.length;
 console.log("  " + caught + " of " + variants.length + " caught (" + Math.round(rate * 100) + "%)");
 if (rate < 0.8) bad("only " + Math.round(rate * 100) + "% of scam variants caught, need 80%");
+// The email-only virus claim alone is deliberately quiet (a real technician
+// says the same words). This one has no "certified technician" or pop-up
+// wording for techSupport to find, so it is caught only if the claim and the
+// remote-access ask add up to a warning together.
+{
+  const v = variants.find((x) => x.name === "virus found, call the number");
+  const r = scoreEmail(v.subject, v.body);
+  if (r.score < THRESHOLD) bad('"virus found, call the number" scores ' + r.score + ": the virus claim plus the remote-access ask must reach " + THRESHOLD);
+}
 
 console.log("\nGenuine email (must score < " + THRESHOLD + " as email AND < " + CAUTION + " as a web page)");
 row("", "", "email", "web", "");
@@ -281,30 +290,179 @@ for (const [name, host, title, text, pwd, ceiling] of IDENTITY_PAGES) {
   if (r.categories.includes("benefitsAsk")) bad("benefitsAsk fired on a web page: " + name);
 }
 
+// Legitimate pages and emails that use the scams' own words. The email
+// phrases above were first put in categories that are scored on every web
+// page, and these are what that did: a technician's "we detected a virus on
+// your computer and removed it ... call us at 1-800-..." got the full warning
+// (techSupport, 4, plus 3 for the toll-free number); a reentry page saying
+// SSA suspends benefits in jail got the caution strip (threats, 3, plus 1 for
+// SSA's own number); crime news got it from "warrant" plus "bail"; a member
+// survey from "your email address was selected" plus "offer expires in".
+//
+// Each line is [name, host, title, text, web 1.1.2, email 1.1.2, allowed].
+// The two 1.1.2 numbers were measured by running origin/main's own
+// data/scam-phrases.js and content/detector.js (git show origin/main:<file>)
+// on exactly these words, as a web page on `host` and as an email. On the
+// web a page may score no more than it did in 1.1.2 and never reach the
+// caution strip. As an email it may never warn, and may score no more than
+// 1.1.2 either - with one named exception per line, `allowed`: where the
+// legitimate text says word for word what the scam says ("has detected a
+// virus on your computer", "your Social Security benefits will be
+// suspended"), the email-only category that carries the scam may count, once,
+// with no toll-free bonus. No phrase can tell those apart; the scam is caught
+// by what comes with the claim (the remote-access ask, the request for the
+// Medicare number), which these texts do not have.
+console.log("\nLegitimate pages and emails in the scams' own words (no worse than 1.1.2)");
+row("", "", "web", "email", "");
+const OWN_WORDS = [
+  ["support ticket", "www.pcfixers.example", "Re: Ticket #55120 - pop-ups on laptop",
+   "Hi Margaret, during your remote session we detected a virus on your computer and removed it. Your files are safe. If the pop-ups come back, call us at 1-800-433-5778.", 0, 0, "virusClaim"],
+  ["ISP security notice", "www.myisp.example", "Security notice from your internet provider",
+   "Our network security system has detected a virus on your computer that is sending spam. Please run a full scan with your antivirus. If you need help, call our help desk at 1-855-555-0123.", 0, 0, "virusClaim"],
+  ["ticket de soporte (es)", "www.pcfixers.example", "Su ticket de soporte",
+   "Hola Carmen, durante la sesión hemos detectado un virus en su computadora y lo eliminamos. Si vuelven los anuncios, llame al 1-800-555-0100.", 0, 0, "virusClaim"],
+  ["PC repair shop", "www.mainstreetpcrepair.example", "Virus removal - Main Street PC Repair",
+   "If Windows Defender has detected a virus on your computer and cannot remove it, bring it in. Call 1-888-555-0142.", 0, 0, "virusClaim"],
+  ["SSA reentry explainer", "www.reentryhelp.org", "Benefits after release",
+   "If you are in jail or prison for more than 30 days, your Social Security benefits will be suspended. Call Social Security at 1-800-772-1213 to restart them.", 0, 0, "benefitsThreat"],
+  ["SSA reentry explainer (es)", "www.reentryhelp.org", "Beneficios",
+   "Si está en la cárcel por más de 30 días, los beneficios del seguro social serán suspendidos. Llame al 1-800-772-1213 para reanudarlos.", 0, 0, "benefitsThreat"],
+  ["elder-law Medicare page", "www.elderlawfirm.com", "Medicare and incarceration",
+   "If you are incarcerated, your Medicare benefits will be suspended unless you keep paying premiums. Call 1-800-633-4227 (1-800-MEDICARE).", 0, 0, "benefitsThreat"],
+  ["crime news", "www.localnews.example", "Second suspect sought - Local News",
+   "Police said a warrant has been issued for a second suspect. The driver's family said they could not pay the bail, which a judge set at $50,000.", 3, 3, null],
+  ["crime news (es)", "www.localnews.example", "Noticias locales",
+   "El juez emitió una orden de arresto. La familia dijo que no puede pagar la fianza de 20 mil dólares.", 3, 3, null],
+  ["member survey", "survey.creditunion.example", "Member survey",
+   "Your email address was selected at random to take part in our member survey. Offer expires in 3 days: complete it to receive a $5 credit.", 1, 1, null],
+  ["estate-planning FAQ", "www.estatelaw.example", "Estate planning FAQ",
+   "You may name a trust to stand as the beneficiary of your IRA. If there is no will, a relative may stand as the next of kin for the probate court.", 0, 0, null],
+  ["nursing-home email", "www.rehabcenter.example", "Thank you",
+   "Dear Mrs. Lopez, thank you for assisting with the transfer of your husband to our rehabilitation wing on Tuesday. Please bring his insurance card.", 0, 0, null],
+  ["plan call-center email", "www.medplan.example", "Your Medicare Advantage enrollment",
+   "Thanks for enrolling. When you call us, we will ask you to verify your Medicare number and date of birth. If you do not pay your first premium your Medicare coverage will be suspended. Call 1-800-555-0110.", 0, 0, "benefitsThreat"]
+];
+const table = vm.runInContext("GUARDIAN_PHRASES", mail);
+for (const [name, host, title, text, web112, email112, allowed] of OWN_WORDS) {
+  const w = web.guardianAnalyze({
+    title, text, hostname: host, hasPasswordField: false, hasEmailInput: false,
+    insecureLogin: false, isEmail: false
+  });
+  const e = scoreEmail(title, text);
+  let emailCeiling = email112;
+  if (allowed && e.categories.includes(allowed)) {
+    if (!table[allowed] || !table[allowed].emailOnly) bad(allowed + " is allowed for " + name + " only because it is email only, and it is not");
+    else emailCeiling += table[allowed].weight;
+  }
+  const pass = w.score < CAUTION && w.score <= web112 && e.score < THRESHOLD && e.score <= emailCeiling;
+  row("own words", name, w.score, e.score, (pass ? "no worse" : "WORSE") +
+    (e.categories.length ? "   [" + e.categories.join(", ") + "]" : ""));
+  if (w.score >= CAUTION) bad("caution strip on a legitimate page: " + name + " (" + w.score + ")");
+  if (w.score > web112) bad(name + " scores " + w.score + " as a web page; 1.1.2 scored " + web112);
+  if (e.score >= THRESHOLD) bad("a legitimate email would be flagged: " + name + " (" + e.score + ")");
+  if (e.score > emailCeiling) {
+    bad(name + " scores " + e.score + " as an email; 1.1.2 scored " + email112 +
+      (allowed ? " (plus " + allowed + " at most)" : ""));
+  }
+}
+if (OWN_WORDS.length + IDENTITY_PAGES.length < 18) bad("the legitimate own-words set shrank");
+
+// A Part D plan's enrolment email asks to verify the Medicare number and warns
+// that unpaid premiums suspend coverage, and ends with the plan's toll-free
+// number. With the suspension phrases in threats that number added 1 and the
+// email reached 7: the full warning on a real plan. The threat now earns no
+// toll-free bonus, and the plan's identity check ("verify your Medicare
+// number and date of birth") is not the scam's ask, so it stays quiet.
+// 1.1.2 scored it 0.
+console.log("\nA real Part D enrolment email (the toll-free number may add nothing)");
+{
+  const subject = "Your Part D enrollment";
+  const words = "Thank you for enrolling. Please verify your Medicare number and date of birth on the enclosed form. If your premium is not paid, your Medicare coverage will be suspended.";
+  const withNumber = scoreEmail(subject, words + " Questions? 1-866-555-0188");
+  const without = scoreEmail(subject, words);
+  row("email", "Part D enrolment", "", withNumber.score, (withNumber.score < THRESHOLD ? "quiet" : "FALSE ALARM") +
+    "   [" + withNumber.categories.join(", ") + "]");
+  if (withNumber.score >= THRESHOLD) bad("a real Part D enrolment email would be flagged (" + withNumber.score + ")");
+  if (withNumber.score !== without.score) {
+    bad("the plan's toll-free number adds " + (withNumber.score - without.score) + " to the Part D email");
+  }
+  if (withNumber.categories.includes("threats")) bad("the Medicare suspension wording is back in threats, which earns the toll-free bonus");
+}
+
 // Every new category must explain itself in plain language and show up in the
 // popup's list of findings.
 const det = fs.readFileSync(path.join(ROOT, "content/detector.js"), "utf8");
 const wiringFailsBefore = fails;
-for (const [cat, key] of [["advanceFee", "reason_advanceFee"], ["secrecy", "reason_secrecy"],
-                          ["familyEmergency", "reason_familyEmergency"], ["benefitsAsk", "reason_benefitsAsk"]]) {
-  const def = vm.runInContext("GUARDIAN_PHRASES", mail)[cat];
+const NEW_CATEGORIES = [
+  ["advanceFee", "reason_advanceFee"], ["secrecy", "reason_secrecy"],
+  ["familyEmergency", "reason_familyEmergency"], ["benefitsAsk", "reason_benefitsAsk"],
+  ["benefitsThreat", "reason_threats"], ["virusClaim", "reason_techSupport"],
+  ["remoteAccessAsk", "reason_remoteAccess"], ["windfall", "reason_prizes"]
+];
+for (const [cat, key] of NEW_CATEGORIES) {
+  const def = table[cat];
   if (!def) { bad("missing phrase category " + cat); continue; }
   if (def.reasonKey !== key) bad(cat + " explains itself with " + def.reasonKey + ", want " + key);
   if (mail.guardianT(key) === key) bad(key + " has no English wording");
   if (!new RegExp("\\b" + cat + "\\s*:").test(det)) bad(cat + " has no finding line in GUARDIAN_SIGNAL_KEYS");
 }
 // No phrase may be a single word: the same table scores every web page.
-const table = vm.runInContext("GUARDIAN_PHRASES", mail);
 for (const [cat, def] of Object.entries(table)) {
   for (const p of def.phrases) {
     if (p !== p.toLowerCase()) bad(cat + ': "' + p + '" has capitals; matching is lowercase and it can never match');
-    if (["advanceFee", "secrecy", "familyEmergency", "benefitsAsk"].includes(cat) && !/\s/.test(p.trim())) {
+    if (NEW_CATEGORIES.some(([c]) => c === cat) && !/\s/.test(p.trim())) {
       bad(cat + ': "' + p + '" is a single word');
     }
   }
 }
 if (fails === wiringFailsBefore) {
   ok("new categories are wired to their wording, and none of their phrases is a single word");
+}
+
+// Which phrases are scored on WEB pages. Wording that is only suspicious in an
+// email goes in an email-only category; every web page is otherwise scored
+// exactly as in 1.1.2. The phrase counts are 1.1.2's (origin/main's
+// data/scam-phrases.js), and the only web-scored additions since then are
+// listed here: the advance-fee instructions, which are the scam addressing the
+// reader, and the Spanish grandchild's "send me the codes" (1.1.2 already
+// scores the English "send me the codes" and the formal "envíeme los códigos").
+// A phrase added to a web-scored category without being listed here fails.
+const WEB_COUNTS_1_1_2 = {
+  techSupport: 59, threats: 15, credentials: 49, delivery: 15, prizes: 13,
+  payment: 16, giftCardAsk: 20, cryptoSeed: 19, renewalScam: 16, urgency: 19
+};
+const WEB_ADDED = { giftCardAsk: ["envíame los códigos", "mándame los códigos"] };
+const NEW_WEB_CATEGORIES = ["advanceFee"];
+const EMAIL_ONLY = ["secrecy", "familyEmergency", "benefitsAsk", "benefitsThreat",
+                    "virusClaim", "remoteAccessAsk", "windfall"];
+const webFailsBefore = fails;
+for (const [cat, def] of Object.entries(table)) {
+  if (EMAIL_ONLY.includes(cat)) {
+    if (def.emailOnly !== true) bad(cat + " is scored on web pages; it must be emailOnly");
+    continue;
+  }
+  if (def.emailOnly) bad(cat + " was scored on the web in 1.1.2 and is now email only");
+  if (NEW_WEB_CATEGORIES.includes(cat)) continue;
+  if (!(cat in WEB_COUNTS_1_1_2)) { bad("new web-scored category " + cat); continue; }
+  const added = WEB_ADDED[cat] || [];
+  for (const p of added) if (!def.phrases.includes(p)) bad(cat + ' lost the listed addition "' + p + '"');
+  if (def.phrases.length !== WEB_COUNTS_1_1_2[cat] + added.length) {
+    bad(cat + " has " + def.phrases.length + " phrases; 1.1.2 had " + WEB_COUNTS_1_1_2[cat] +
+      (added.length ? " plus " + added.length + " listed" : "") + ". A new web-scored phrase must pass the web gate and be listed");
+  }
+}
+for (const cat of EMAIL_ONLY) if (!table[cat]) bad("missing email-only category " + cat);
+// The moved wording must not be scored on the web through any other category.
+const webTable = vm.runInContext("GUARDIAN_PHRASES", web);
+for (const cat of EMAIL_ONLY) {
+  for (const p of (table[cat] || { phrases: [] }).phrases) {
+    for (const [other, def] of Object.entries(webTable)) {
+      if (other !== cat && !def.emailOnly && def.phrases.includes(p)) bad('"' + p + '" (' + cat + ") is also scored on the web, in " + other);
+    }
+  }
+}
+if (fails === webFailsBefore) {
+  ok("web pages are scored with 1.1.2's phrases plus the listed additions only");
 }
 
 // ---------------------------------------------------------------------------

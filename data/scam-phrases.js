@@ -42,20 +42,7 @@ const GUARDIAN_PHRASES = {
       "call now to fix",
       "toll free helpline",
       "certified technician",
-      // The same claim as it arrives by EMAIL rather than on a pop-up page.
-      // First person on purpose: "we detected a virus on your computer" is a
-      // stranger claiming to have looked inside your machine, which nobody
-      // legitimate can do by email. "Did not find a virus on your computer",
-      // from a real support ticket, does not match.
-      "we detected a virus on your",
-      "we have detected a virus on your",
-      "we've detected a virus on your",
-      "we detected viruses on your",
-      "has detected a virus on your computer",
       // Spanish
-      "hemos detectado un virus en su",
-      "detectamos un virus en su",
-      "ha detectado un virus en su computadora",
       "su computadora ha sido bloqueada",
       "su computadora está infectada",
       "su equipo ha sido infectado",
@@ -93,6 +80,64 @@ const GUARDIAN_PHRASES = {
     ]
   },
 
+  // "We detected a virus on your computer" as it arrives by EMAIL. Not in
+  // techSupport, on purpose: techSupport is scored on every web page and earns
+  // +3 next to any toll-free number, and these exact words are also what a
+  // real technician writes after a remote session ("we detected a virus on
+  // your computer and removed it ... call us at 1-800-..."), what an ISP's
+  // security notice says, and what a PC repair shop's page says ("if Windows
+  // Defender has detected a virus on your computer, bring it in"). In
+  // techSupport each of those reached 7: the full warning.
+  //
+  // Here the claim earns no toll-free bonus and is not scored on web pages at
+  // all. Weight 3 and remoteAccessAsk 3 make the claim and the ask a pair:
+  // either one alone stays at 3, which is quiet even with a Reply-To mismatch
+  // (+2); the claim WITH the remote-access ask reaches 6, which is the scam.
+  virusClaim: {
+    weight: 3,
+    reasonKey: "reason_techSupport",
+    emailOnly: true,
+    phrases: [
+      "we detected a virus on your",
+      "we have detected a virus on your",
+      "we've detected a virus on your",
+      "we detected viruses on your",
+      "has detected a virus on your computer",
+      // The fake technician's call to action and his bill for removing the
+      // virus he invented. Email only: a repair shop's page charges "a service
+      // fee to remove the virus" too, and a help desk page says "call
+      // technical support immediately" next to its own toll-free number.
+      "call technical support immediately",
+      "pay a service fee to remove",
+      "service fee to remove the infection",
+      "service fee to remove the virus",
+      // Spanish
+      "hemos detectado un virus en su",
+      "detectamos un virus en su",
+      "ha detectado un virus en su computadora",
+      "tarifa de servicio para eliminar"
+    ]
+  },
+
+  // Being asked to install remote-control software. The tech-support scam
+  // cannot work without it. A library help desk or a real IT department asks
+  // for it too, which is why it is email only and, alone, stays quiet (see
+  // virusClaim for how the two add up).
+  remoteAccessAsk: {
+    weight: 3,
+    reasonKey: "reason_remoteAccess",
+    emailOnly: true,
+    phrases: [
+      "install remote access software",
+      "download remote access software",
+      // Spanish
+      "instalar un programa de acceso remoto",
+      "instale un programa de acceso remoto",
+      "descargar un programa de acceso remoto",
+      "descargue un programa de acceso remoto"
+    ]
+  },
+
   threats: {
     weight: 3,
     reasonKey: "reason_threats",
@@ -107,23 +152,12 @@ const GUARDIAN_PHRASES = {
       "final notice before legal proceedings",
       "law enforcement has been notified",
       "your benefits will be terminated",
-      // Threats to cut off Medicare or Social Security. Named programmes
-      // only: "your benefits will be suspended" alone is what a real
-      // unemployment office writes when a form is late.
-      "medicare coverage will be suspended",
-      "medicare benefits will be suspended",
-      "medicare card will be suspended",
-      "medicare card will be deactivated",
-      "social security benefits will be suspended",
       // Spanish
       "orden de arresto",
       "se tomarán acciones legales",
       "será arrestado",
       "su número de seguro social ha sido suspendido",
-      "sus beneficios serán cancelados",
-      "cobertura de medicare será suspendida",
-      "beneficios de medicare serán suspendidos",
-      "beneficios del seguro social serán suspendidos"
+      "sus beneficios serán cancelados"
     ]
   },
 
@@ -224,7 +258,8 @@ const GUARDIAN_PHRASES = {
   // Weight 3, not 4: one of these quoted on its own in a credit union's
   // "this is not real, delete it" tip would otherwise reach the caution strip
   // (4), and the teaching-page cap only reaches scores of 6 and up. The real
-  // scam always comes with the windfall too (prizes, 3), which makes 6.
+  // scam always comes with the windfall too (prizes or, in email, windfall:
+  // 3), which makes 6.
   //
   // Placed before prizes so that when both match at the same weight, this is
   // the explanation shown: "you were asked for a fee" is what settles it.
@@ -272,26 +307,42 @@ const GUARDIAN_PHRASES = {
       "you are the 1000000th visitor",
       "loyalty reward",
       "answer a few questions to claim",
-      // The windfall that comes before the fee: money from a stranger's
-      // estate, or a lottery nobody entered. "Your share of the inheritance"
-      // is deliberately absent - that is how a real probate lawyer writes.
-      "unclaimed inheritance",
-      "share for assisting",
-      "for assisting with the transfer",
-      "stand as the next of kin",
-      "stand as the beneficiary",
-      "your email address was selected",
-      "your email address has been selected",
-      "won an international sweepstakes",
-      "won an international lottery",
       // Spanish
       "usted ha ganado",
       "ha sido seleccionado",
       "reclame su premio",
       "tarjeta de regalo gratis",
-      "felicidades, usted es el visitante",
+      "felicidades, usted es el visitante"
+    ]
+  },
+
+  // The windfall that comes before the fee: money from a stranger's estate,
+  // or a lottery nobody entered. Kept out of prizes, which is scored on every
+  // web page: these words are also how an estate-planning page, a nursing
+  // home and a news story talk, and in prizes they gave those pages 3 points
+  // and a member survey ("your email address was selected at random ...
+  // offer expires in 3 days") the caution strip.
+  //
+  // Email only, and only the stranger's offer: "you stand as the next of
+  // kin", not "a relative may stand as the next of kin"; "a share for
+  // assisting", not "thank you for assisting with the transfer of your
+  // husband". "Your email address was selected" is gone altogether - every
+  // survey invitation says it, and the lottery scam that uses it is caught by
+  // its fee. "Your share of the inheritance" was never here: that is how a
+  // real probate lawyer writes.
+  windfall: {
+    weight: 3,
+    reasonKey: "reason_prizes",
+    emailOnly: true,
+    phrases: [
+      "unclaimed inheritance",
+      "share for assisting",
+      "you stand as the next of kin",
+      "you stand as the beneficiary",
+      "won an international sweepstakes",
+      "won an international lottery",
+      // Spanish
       "herencia sin reclamar",
-      "su correo electrónico fue seleccionado",
       "ganó un sorteo internacional",
       "si nos ayuda con la transferencia"
     ]
@@ -317,14 +368,7 @@ const GUARDIAN_PHRASES = {
       "pague con tarjetas de regalo",
       "compre tarjetas de regalo",
       "transferencia bancaria inmediata",
-      "pague con bitcoin",
-      // The fake technician's bill for removing the virus he invented. Tied
-      // to "the infection" or "service fee" so a repair shop's price list
-      // ("virus removal, $99") does not match.
-      "pay a service fee to remove",
-      "service fee to remove the infection",
-      "service fee to remove the virus",
-      "tarifa de servicio para eliminar"
+      "pague con bitcoin"
     ]
   },
 
@@ -375,9 +419,14 @@ const GUARDIAN_PHRASES = {
   // article reached the caution strip, below the score where the
   // teaching-page cap applies. With the gift-card or wire ask the real scam
   // still clears 6.
+  //
+  // Email only: the grandparent scam arrives by email or phone, never as a
+  // web page, and on the web these words are news, advice columns and family
+  // blogs. 1.1.2 did not score them on the web and neither does this.
   secrecy: {
     weight: 1,
     reasonKey: "reason_secrecy",
+    emailOnly: true,
     phrases: [
       "don't tell mom or dad",
       "don't tell mom and dad",
@@ -418,16 +467,24 @@ const GUARDIAN_PHRASES = {
   // and the arrest: an accident, a hospital or a borrowed phone are things
   // real families email about, and a real relative in trouble is exactly who
   // should NOT be met with a warning.
+  //
+  // Email only. On the web, arrest and bail words come together in every
+  // crime report ("a warrant has been issued ... could not pay the bail"),
+  // and next to threats' "warrant has been issued" or "orden de arresto" they
+  // gave ordinary local news the caution strip, in English and in Spanish.
+  // For the same reason the bail ask is first person ("pay my bail"), not the
+  // reporter's "pay the bail" / "pagar la fianza": a news digest in the inbox
+  // is no worse than in 1.1.2 either.
   familyEmergency: {
     weight: 2,
     reasonKey: "reason_familyEmergency",
+    emailOnly: true,
     phrases: [
       "bail money",
       "money for bail",
       "money for my bail",
       "pay my bail",
       "post my bail",
-      "pay the bail",
       "bail me out",
       "your grandson was arrested",
       "your granddaughter was arrested",
@@ -442,7 +499,6 @@ const GUARDIAN_PHRASES = {
       "i am in jail",
       // Spanish
       "dinero para la fianza",
-      "pagar la fianza",
       "pagar mi fianza",
       "estoy en la cárcel",
       "estoy detenido",
@@ -455,12 +511,49 @@ const GUARDIAN_PHRASES = {
     ]
   },
 
+  // A threat to cut off Medicare or Social Security. Named programmes only:
+  // "your benefits will be suspended" alone is what a real unemployment
+  // office writes when a form is late.
+  //
+  // Not in threats, for two reasons. On the web these sentences are mostly
+  // true: a reentry or legal-aid page explains that "your Social Security
+  // benefits will be suspended" after 30 days in jail and gives SSA's real
+  // number, 1-800-772-1213, and in threats the toll-free rule added +1 and
+  // put the caution strip on it. And in email, threats earns that same +1, so
+  // a Part D plan's "verify your Medicare number ... your Medicare coverage
+  // will be suspended. Questions? 1-866-..." reached 7. Email only, no bonus.
+  benefitsThreat: {
+    weight: 3,
+    reasonKey: "reason_threats",
+    emailOnly: true,
+    phrases: [
+      "medicare coverage will be suspended",
+      "medicare benefits will be suspended",
+      "medicare card will be suspended",
+      "medicare card will be deactivated",
+      "social security benefits will be suspended",
+      // Spanish
+      "cobertura de medicare será suspendida",
+      "beneficios de medicare serán suspendidos",
+      "beneficios del seguro social serán suspendidos"
+    ]
+  },
+
   // Asking for a Medicare or Social Security number in a message. Medicare
   // and Social Security already have the number and never ask for it this
-  // way. Verbs that hand the number over ("confirm", "verify", "reply
-  // with"), never the bare words: a real plan letter says "have your
-  // Medicare number ready", a real bank form "provide your Social Security
-  // number" to open an account.
+  // way. Verbs that hand the number over ("confirm", "reply with", "send"),
+  // never the bare words: a real plan letter says "have your Medicare number
+  // ready", a real bank form "provide your Social Security number" to open an
+  // account.
+  //
+  // Not "verify your Medicare number" or "your Medicare number and date of
+  // birth": that pair is the identity check every plan, pharmacy and hospital
+  // runs ("when you call, we will ask you to verify your Medicare number and
+  // date of birth"; "enter your Medicare number and date of birth so we can
+  // verify your coverage"). A Part D enrolment email that says it and warns
+  // that unpaid premiums suspend coverage scored exactly 6 with it, the same
+  // as the scam. The scam's own wording - "confirm", "reply with" - still
+  // matches.
   benefitsAsk: {
     weight: 3,
     reasonKey: "reason_benefitsAsk",
@@ -469,14 +562,11 @@ const GUARDIAN_PHRASES = {
     emailOnly: true,
     phrases: [
       "confirm your medicare number",
-      "verify your medicare number",
       "reply with your medicare number",
       "send your medicare number",
       "send us your medicare number",
       "update your medicare number",
       "confirm your medicare id",
-      "verify your medicare id",
-      "your medicare number and date of birth",
       "your medicare number and social security number",
       "confirm your social security number",
       "verify your social security number",
@@ -485,8 +575,6 @@ const GUARDIAN_PHRASES = {
       // Spanish
       "confirme su número de medicare",
       "confirma su número de medicare",
-      "verifique su número de medicare",
-      "su número de medicare y su fecha de nacimiento",
       "confirme su número de seguro social",
       "verifique su número de seguro social"
     ]
@@ -558,10 +646,6 @@ const GUARDIAN_PHRASES = {
       "time is running out",
       "offer expires in",
       "do this right away",
-      // Urgency, not tech support: a real help desk page says "call technical
-      // support" next to its own toll-free number, and in techSupport that
-      // pairing alone would reach the full warning.
-      "call technical support immediately",
       // Spanish
       "acción inmediata requerida",
       "actúe ahora",
