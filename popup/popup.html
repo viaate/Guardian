@@ -41,6 +41,17 @@
   <div id="report-done" class="report-done" hidden></div>
 
   <div class="setting-note" id="quiet-note" style="padding-left:0" hidden></div>
+  <!-- Only in the softened state: go fully quiet, after a confirmation. Kept
+       visually quieter than the action above, because it does something
+       different and stronger. -->
+  <button id="silence-btn" class="silence-link" hidden>Stop the reminders on this website</button>
+  <div id="silence-confirm" class="silence-confirm" role="group" aria-labelledby="silence-confirm-text" hidden>
+    <div id="silence-confirm-text" class="silence-confirm-text"></div>
+    <div class="silence-choices">
+      <button id="silence-no" class="silence-no">No, keep the reminders</button>
+      <button id="silence-yes" class="silence-yes">Yes, stop warning me here</button>
+    </div>
+  </div>
   <div class="setting-row">
     <label class="setting">
       <input type="checkbox" id="adshield-toggle" checked />
@@ -49,6 +60,7 @@
     <div class="setting-note" id="adshield-note"></div>
   </div>
 
+  <div id="feed-status" class="feed-status"></div>
   <footer id="footer-note">Everything runs on this computer. Nothing is sent anywhere.</footer>
 
   <script src="../data/strings.js"></script>
