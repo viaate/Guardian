@@ -171,8 +171,15 @@ defined in the context that calls it.
    - Its buttons accepted synthetic clicks (item 12).
 
    A page can still hide the warning with its own CSS or draw over it; the
-   toolbar badge is the part it cannot reach. It is a warning layer, not
-   antivirus.
+   toolbar badge is the part it cannot reach. The badge is kept while the
+   page's own warning is still up: when Chrome reports the tab loading or its
+   address changing, the worker asks that exact page whether its warning is
+   still showing, so an advert reloading or the page rewriting its own address
+   keeps it, and a real navigation, or a page Guardian cannot run on, clears
+   it. A page can also register its own click listener before Guardian loads
+   and swallow real clicks on the warning's buttons, including "Close this
+   page"; the warning stays up, but its exit is dead. That is older than 1.2.0
+   and not fixed. It is a warning layer, not antivirus.
 
 5. **No telemetry.** If Guardian breaks on a user's machine, nobody learns.
    This is a deliberate privacy trade, and it is also a real operational gap.
@@ -247,6 +254,13 @@ defined in the context that calls it.
     (clickjacking). At worst that softens the warning to the calm strip on
     that one site. Pages asking for a password are never softened.
 
+    On a website many people share (a cloud-storage bucket, a paste site) or
+    a big trusted one, "that one site" is one page: a dismissal, like a
+    report, is stored under the page's exact address. Until the second
+    review round it was stored under the hostname, so one "This is not a
+    scam" on storage.googleapis.com quieted a listed phishing page in every
+    other bucket.
+
 13. **The URLhaus key ships inside the package.** Anyone who unzips Guardian
     can read it. It is free and read-only and abuse.ch can revoke it, but one
     key shared by every installation is also one rate limit. The review's
@@ -257,20 +271,30 @@ defined in the context that calls it.
 
 14. **Email detection is measured on a small corpus.** The review delivered
     five scam emails that Guardian missed (a tech-support email scored 0, a
-    grandchild gift-card email 5). 1.2.0 adds four email patterns, gated by
-    `test-pages/check-email-corpus.js`: the review's five and written variants
-    must reach the warning threshold, and every genuine email on the same
-    subjects must stay below it, and below the caution line when read as a web
-    page. That corpus is a few dozen emails written for the test, not a
-    measured detection rate.
+    grandchild gift-card email 5). All five are now caught, by wording that
+    counts in email only. Web pages are scored with exactly 1.1.2's phrases:
+    three internal review rounds kept finding new wording that is a scam
+    signal in an inbox and an ordinary sentence on a page - a support ticket
+    saying "we detected a virus and removed it", a legal-aid page explaining
+    that benefits stop in prison, crime news about bail, Spanish pages saying
+    "send me the code", a parish raffle asking for shipping, a hospital form
+    asking for a Medicare number. `test-pages/check-email-corpus.js` fails if
+    any web-scored phrase changes or a new category is scored on the web.
 
-    A request for a Medicare or Social Security number counts only in email.
-    On a web page it is how hospitals, pharmacies and tax preparers verify
-    identity: scored there, it turned two existing caution strips into
-    full-page warnings and gave an employer's background-check page a new one.
-    The same test now holds five such pages to their 1.1.2 scores. What
-    remains: a newsletter email that quotes the whole Medicare scam with no
-    advice wording at all would still be warned about.
+    Some of the new wording is a claim rather than a request ("your Medicare
+    coverage will be suspended", "we detected a virus"). A claim alone cannot
+    unlock the bonus for a brand in the sender's display name: real emails
+    from "Humana Medicare" or a campus "Microsoft 365 Support" desk say exactly
+    those things, and with that bonus they reached the full warning.
+
+    Known misses, by choice: an email that only claims a virus and asks you to
+    install remote-access software is not warned about, because a genuine help
+    desk writes the same words; the fake technician is caught when he asks to
+    be paid. Measured on the corpus: the review's five, 13 of 15 written
+    variants, and none of 51 genuine emails and pages. That corpus is written
+    for the test, not a detection rate. A newsletter email that quotes the
+    whole Medicare scam with no advice wording at all would still be warned
+    about.
 
 15. **Government programmes read as brands.** "Social Security" and
     "Medicare" are in the brand list, because scammers borrow both names. But
@@ -280,7 +304,10 @@ defined in the context that calls it.
     is older than 1.2.0 and was found while checking 1.2.0's email changes; it
     is not fixed yet. The likely fix is to treat programmes that many
     legitimate businesses administer differently from companies, which only
-    their own domain should be asking you to sign in to.
+    their own domain should be asking you to sign in to. The same list drives
+    the email display-name rule: an insurer writing as "Humana Medicare" that
+    asks the reader to verify an account still gets the spoofed-sender bonus.
+    A claim alone no longer does (item 14).
 
 ## External review, November 2026
 
@@ -303,6 +330,18 @@ was changed. What it found, and what 1.2.0 does about it:
 | Close below the visible area at 200% zoom | the buttons stay at the bottom of the warning | `check-page-trust.js` |
 | Unused `openphish.com` permission | removed | `manifest.json` |
 | This file wrong about URLhaus, the permissions table and item 11 | corrected | |
+
+Two further rounds then attacked the fixes themselves, each finding
+checked by a separate reviewer trying to disprove it. They found, among
+others: reporting the scam email you were reading would have marked your
+whole Gmail inbox as a scam (Gmail keeps every view after the "#"); a
+dismissal on a shared host quieted every other tenant (item 12); the toolbar
+mark cleared whenever an advert reloaded; the popup took the answer of
+whichever frame replied first, so a scareware advert could make it call a
+trusted page a scam; and the new email wording leaking onto web pages and
+into display names (item 14). All are fixed and pinned by tests;
+`test-pages/check-e2e.js` runs the real worker, page and popup against each
+other, because that is where most of these lived.
 
 Not changed: there is still no Chrome Web Store listing (publishing needs the
 project's own developer account); the list-distribution server (item 13); and
