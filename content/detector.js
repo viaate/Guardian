@@ -563,16 +563,26 @@ function guardianAnalyze(opts) {
 
   for (const [category, def] of Object.entries(GUARDIAN_PHRASES)) {
     // Some wording is only suspicious in an email. "Confirm your Medicare
+  const hits = [];
     // number and date of birth" is a scam when it arrives in your inbox -
     // Medicare never asks that by email - and an ordinary line on a hospital's
     // registration form or a tax preparer's sign-in page.
     if (def.emailOnly && !opts.isEmail) continue;
-    if (def.phrases.some((p) => combined.includes(p))) {
-      score += def.weight;
-      matched.push({
-        category, weight: def.weight, reasonKey: def.reasonKey, noSenderBonus: !!def.noSenderBonus
-      });
-    }
+    if (def.phrases.some((p) => combined.includes(p))) hits.push([category, def]);
+  }
+  // Some wording only means something next to a particular companion, and
+  // counts only then (onlyWith). A virus CLAIM is ordinary in a real Norton
+  // report or a repair invoice; it is the scam only beside a request for
+  // remote access or a fee. "Don't tell Mom" is a surprise party unless it
+  // comes with a family emergency. Stacked on 1.1.2's own wording on their own,
+  // both pushed genuine mail from 4 or 5 to the full warning.
+  const hitNames = new Set(hits.map(([c]) => c));
+  for (const [category, def] of hits) {
+    if (def.onlyWith && !def.onlyWith.some((c) => hitNames.has(c))) continue;
+    score += def.weight;
+    matched.push({
+      category, weight: def.weight, reasonKey: def.reasonKey, noSenderBonus: !!def.noSenderBonus
+    });
   }
 
   const has = (cat) => matched.some((m) => m.category === cat);

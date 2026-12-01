@@ -292,13 +292,25 @@ defined in the context that calls it.
     365 Support - Campus IT", "Apple User Group" or "IRS Enrolled Agent" said
     the new words and, with that bonus, got the full warning.
 
-    Known misses, by choice: an email that only claims a virus and asks you to
-    install remote-access software is not warned about, because a genuine help
-    desk writes the same words; the fake technician is caught when he asks to
-    be paid. Measured on the corpus: the review's five, 12 of 15 written
-    variants, and none of 68 genuine emails and pages, 21 of them with their
-    real sender names. That corpus is written
-    for the test, not a detection rate. A newsletter email that quotes the
+    Two more rules came out of the review rounds. Wording that means
+    something only beside a companion counts only then: a virus CLAIM only
+    beside a request for remote access or a fee (a real Norton report says "we
+    detected a virus" too), and "don't tell Mom" only inside a family
+    emergency (a grandchild planning a surprise says it too). And no new
+    phrase may contain an older one: "envíame una foto de la tarjeta"
+    contained 1.1.2's "una foto de la tarjeta", so one sentence counted twice.
+
+    Known misses, by choice, each listed in the test with the genuine email it
+    collides with: a virus claim plus a remote-access request with no fee (a
+    library help desk), a 419 "next of kin" letter (an estate lawyer), a
+    "grand prize" delivery fee (a parish raffle's shipping), a Spanish
+    inheritance with a processing fee (senior housing), and a "Social Security
+    suspended" email asking you to verify your number (a brokerage opening an
+    IRA). Measured on the corpus: the review's five, 10 of the other 10
+    written variants, and 92 genuine emails and pages, 41 of them real mail
+    with sender names. 90 stay quiet; the other two warned identically in
+    1.1.2 (item 16). That corpus is written for the test, not a detection
+    rate. A newsletter email that quotes the
     whole Medicare scam with no advice wording at all would still be warned
     about.
 
@@ -314,6 +326,18 @@ defined in the context that calls it.
     the email display-name rule: an insurer writing as "Humana Medicare" that
     asks the reader to verify an account still gets the spoofed-sender bonus,
     as in 1.1.2. Wording added since then never unlocks it (item 14).
+
+16. **A photo of a card reads as a gift-card scam.** 1.1.2's gift-card
+    wording includes "take a photo of the card" and "una foto de la tarjeta".
+    The scam asks for a photo of the back of a gift card; a family member or a
+    pharmacy asks for a photo of an insurance or Medicare card in exactly
+    those words. Alone that scores 5, one short of the warning; with a word of
+    urgency ("hágalo de inmediato") or a Reply-To on another domain it
+    reaches the full gift-card warning. Found by the last review round on
+    Spanish family and pharmacy emails, and older than 1.2.0, which leaves
+    every web-scored phrase exactly as 1.1.2 had it. The fix is to name the
+    gift card in those phrases, and it needs its own false-positive check
+    because it changes how web pages are scored too.
 
 ## External review, November 2026
 

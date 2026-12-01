@@ -98,6 +98,10 @@ const GUARDIAN_PHRASES = {
     reasonKey: "reason_virusEmail",
     emailOnly: true,
     noSenderBonus: true,
+    // Only beside a request: a real Norton report or repair invoice says "we
+    // detected a virus" too, and on top of 1.1.2's own virus wording it took
+    // them from 4 to the full warning.
+    onlyWith: ["remoteAccessAsk", "removalFee"],
     phrases: [
       "we detected a virus on your",
       "we have detected a virus on your",
@@ -108,7 +112,6 @@ const GUARDIAN_PHRASES = {
       "hemos detectado un virus en su",
       "detectamos un virus en su",
       "ha detectado un virus en su computadora",
-      "tarifa de servicio para eliminar"
     ]
   },
 
@@ -298,17 +301,12 @@ const GUARDIAN_PHRASES = {
       "paid in advance before the funds",
       "to release your winnings, you must pay",
       "to release your winnings you must pay",
-      "to claim your prize, you must pay",
-      "to claim your prize you must pay",
       "you must pay a fee to release",
-      "you must pay a processing fee",
       "para liberar sus ganancias, debe pagar",
       "para liberar sus ganancias debe pagar",
       "para reclamar su premio, debe pagar",
       "para reclamar su premio debe pagar",
-      "debe pagar una tarifa para liberar",
-      "debe pagar una tarifa de procesamiento",
-      "debe pagar primero una tarifa de procesamiento"
+      "debe pagar una tarifa para liberar"
     ]
   },
 
@@ -441,9 +439,7 @@ const GUARDIAN_PHRASES = {
       "envíame los códigos de las tarjetas",
       "mándame los códigos de las tarjetas",
       "envíame los códigos de la tarjeta",
-      "mándame los códigos de la tarjeta",
-      "envíame una foto de la tarjeta",
-      "mándame una foto de la tarjeta"
+      "mándame los códigos de la tarjeta"
     ]
   },
 
@@ -468,6 +464,10 @@ const GUARDIAN_PHRASES = {
     reasonKey: "reason_secrecy",
     emailOnly: true,
     noSenderBonus: true,
+    // Only inside a family emergency: "don't tell Mom and Dad, it's a surprise"
+    // beside a request to photograph a birthday card took a grandchild's email
+    // from 5 to the full warning.
+    onlyWith: ["familyEmergency"],
     phrases: [
       "don't tell mom or dad",
       "don't tell mom and dad",
@@ -604,6 +604,11 @@ const GUARDIAN_PHRASES = {
     // tax preparers verify identity. See guardianAnalyze.
     emailOnly: true,
     noSenderBonus: true,
+    // Not "confirm / verify your Social Security number": every bank and
+    // brokerage opening an account says that, and a real Fidelity IRA email
+    // ("sign in and confirm your social security number ... within 24 hours")
+    // got the full warning. A scam asks you to REPLY with it; a real company
+    // asks you to sign in.
     phrases: [
       "confirm your medicare number",
       "reply with your medicare number",
@@ -612,15 +617,11 @@ const GUARDIAN_PHRASES = {
       "update your medicare number",
       "confirm your medicare id",
       "your medicare number and social security number",
-      "confirm your social security number",
-      "verify your social security number",
       "reply with your social security number",
       "send us your social security number",
       // Spanish
       "confirme su número de medicare",
-      "confirma su número de medicare",
-      "confirme su número de seguro social",
-      "verifique su número de seguro social"
+      "confirma su número de medicare"
     ]
   },
 
