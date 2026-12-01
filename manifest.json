@@ -44,6 +44,7 @@
         "data/strings.js",
         "data/allowlist.js",
         "data/ad-networks.js",
+        "data/page-key.js",
         "data/typo-targets.js",
         "data/scam-phrases.js",
         "content/detector.js",

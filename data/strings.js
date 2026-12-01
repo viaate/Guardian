@@ -171,6 +171,8 @@ const GUARDIAN_STRINGS = {
     feeds_partial: "The {name} is not working right now. The other list was updated {age}.",
     feeds_setup: "The {name} needs to be set up. The other list was updated {age}.",
     feeds_none: "Scam lists have not downloaded yet. Guardian still checks each page itself.",
+    // Nothing usable: every list has failed, expired, or was never set up.
+    feeds_down: "Guardian's scam lists are not working right now. It still checks each page itself.",
     age_now: "just now",
     age_minute: "1 minute ago",
     age_minutes: "{n} minutes ago",
@@ -201,7 +203,12 @@ const GUARDIAN_STRINGS = {
     signal_advanceFee: "It asks for a fee before you can receive money",
     signal_secrecy: "It asks you not to tell your family",
     signal_familyEmergency: "It says a relative is in trouble and needs money",
-    signal_benefitsAsk: "It asks for your Medicare or Social Security number"
+    signal_benefitsAsk: "It asks for your Medicare or Social Security number",
+    reason_remoteAccess: "This asks you to let someone control your computer. Real companies never ask for that by email.",
+    signal_remoteAccess: "It asks you to let someone control your computer",
+    // Gmail keeps every view after the "#", so "report this page" there would
+    // report the whole mailbox. Point to Gmail's own button instead.
+    popup_report_gmail: "To report a scam email, open it, click the three dots next to Reply, and choose \"Report phishing\"."
   },
 
   es: {
@@ -347,6 +354,7 @@ const GUARDIAN_STRINGS = {
     feeds_partial: "La {name} no está funcionando ahora. La otra lista se actualizó {age}.",
     feeds_setup: "La {name} necesita configurarse. La otra lista se actualizó {age}.",
     feeds_none: "Las listas de estafas aún no se han descargado. Guardian igual revisa cada página por sí mismo.",
+    feeds_down: "Las listas de estafas de Guardian no están funcionando ahora. Igual revisa cada página por sí mismo.",
     age_now: "hace un momento",
     age_minute: "hace 1 minuto",
     age_minutes: "hace {n} minutos",
@@ -370,7 +378,10 @@ const GUARDIAN_STRINGS = {
     signal_advanceFee: "Pide una tarifa antes de que usted reciba dinero",
     signal_secrecy: "Le pide que no le cuente a su familia",
     signal_familyEmergency: "Dice que un familiar está en problemas y necesita dinero",
-    signal_benefitsAsk: "Pide su número de Medicare o del Seguro Social"
+    signal_benefitsAsk: "Pide su número de Medicare o del Seguro Social",
+    reason_remoteAccess: "Le piden que deje que alguien controle su computadora. Las empresas reales nunca piden eso por correo electrónico.",
+    signal_remoteAccess: "Le pide que deje que alguien controle su computadora",
+    popup_report_gmail: "Para reportar un correo de estafa, ábralo, haga clic en los tres puntos junto a Responder y elija la opción para denunciar phishing."
   },
 
   // NOTE: the languages below cover the visible warnings a senior sees. Any

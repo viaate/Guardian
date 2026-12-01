@@ -3,7 +3,8 @@
 // feeds).
 
 importScripts(
-  "data/strings.js", "data/allowlist.js", "data/ad-networks.js", "data/feed-config.js"
+  "data/strings.js", "data/allowlist.js", "data/ad-networks.js", "data/page-key.js",
+  "data/feed-config.js"
 );
 
 // A trusted HOST is never blocked as a whole, even if it appears in a threat
