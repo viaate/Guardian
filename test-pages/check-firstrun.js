@@ -40,10 +40,16 @@ const MESSAGES = [
   { type: "portalStatus" },
   { type: "reportScam", hostname: "bad.example", url: "https://bad.example/x" },
   { type: "reportScam", hostname: "docs.google.com", url: "https://docs.google.com/" },
-  { type: "withdrawReport", hostname: "bad.example", url: "https://bad.example/x" },
+  { type: "reportScam", hostname: "mail.google.com", url: "https://mail.google.com/mail/u/0/#inbox/x" },
+  // Since 1.2.x the popup also sends the page address (dismissals on trusted
+  // and shared hosts name one page) and the tab (whose "!" these clear).
+  { type: "withdrawReport", hostname: "bad.example", url: "https://bad.example/x", tabId: 1 },
   { type: "withdrawReport" },
   { type: "clearDismissals" },
+  { type: "clearDismissals", hostname: "storage.googleapis.com", url: "https://storage.googleapis.com/b/x.html" },
   { type: "silenceSite", hostname: "x.example" },
+  { type: "silenceSite", hostname: "x.example", url: "https://x.example/a", tabId: 1 },
+  { type: "silenceSite", hostname: "storage.googleapis.com", url: "https://storage.googleapis.com/", tabId: 1 },
   { type: "siteState", url: "https://x.example/" },
   { type: "siteState" },
   { type: "tabStatus", tabId: 1 },

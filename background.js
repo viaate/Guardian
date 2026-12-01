@@ -12,7 +12,7 @@ importScripts(
 // github.com, a form on docs.google.com), so the feed contains that
 // platform's hostname. Blocking the whole domain would flag every real link
 // and email from it. What a trusted host CAN have is individual listed PAGES:
-// see guardianTrustedPageKey below.
+// see guardianPageKey in data/page-key.js.
 function bgIsAllowlisted(host) {
   host = (host || "").toLowerCase();
   if (!host) return false;
@@ -28,38 +28,25 @@ function bgIsAllowlisted(host) {
   );
 }
 
-// Hosts where a report or a feed entry may only ever name ONE PAGE, never the
-// whole site: trusted hosts, and hosts where one hostname fronts many
-// unrelated people (shorteners, file hosting). Reporting one phishing Google
-// Form must not put a warning on every Google Doc, and reporting one bit.ly
-// link must not put one on every bit.ly link the person is ever sent.
+// Hosts where a report, a feed entry or a dismissal may only ever name ONE
+// PAGE, never the whole site: trusted hosts, and hosts where one hostname
+// fronts many unrelated people (shorteners, file hosting). Reporting one
+// phishing Google Form must not put a warning on every Google Doc, and saying
+// "this is not a scam" about one bucket on storage.googleapis.com must not
+// quiet the warning on every other bucket there.
+//
+// The rule and the page key itself (guardianPageKey) live in data/page-key.js,
+// shared with the page scanner and the popup. The worker used to keep its own
+// copy, and the copies disagreed about dismissals.
 function bgPageScopedHost(host) {
-  return (
-    bgIsAllowlisted(host) ||
-    (typeof GUARDIAN_PATH_MATCH_HOSTS !== "undefined" &&
-      guardianHostOnList(host, GUARDIAN_PATH_MATCH_HOSTS))
-  );
+  return guardianPageScopedHost(host, bgIsAllowlisted);
 }
 
-// The exact page a report or feed entry names on a page-scoped host:
-// lowercased origin + path (trailing slashes trimmed) + the query exactly as
-// written. The fragment is dropped because it never reaches the server.
-//
-// Returns "" for anything that is not a web page, and for a bare homepage
-// (no path, no query). A trusted homepage can never be listed or reported:
-// "https://docs.google.com/" in a feed would otherwise be the whole site
-// again by another name.
-function guardianTrustedPageKey(href) {
-  let u;
-  try {
-    u = new URL(href);
-  } catch {
-    return "";
-  }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return "";
-  const path = u.pathname.replace(/\/+$/, "");
-  if (!path && !u.search) return "";
-  return u.origin.toLowerCase() + path + u.search;
+// The page key for `url`, but only when that address really is on `host`.
+// A popup request names both, and a key for some other host would be a
+// decision about a page nobody was looking at.
+function bgPageKeyOn(host, url) {
+  return url && guardianHostOf(url) === host ? guardianPageKey(url) : "";
 }
 
 // ---------------------------------------------------------------------------
@@ -273,7 +260,7 @@ async function blockSource(href, hostname) {
   if (!host) return "";
   // The page key only counts when it describes the host being asked about (a
   // local demo page may pass a different hostname than its own address).
-  const pageKey = guardianHostOf(href) === host ? guardianTrustedPageKey(href) : "";
+  const pageKey = bgPageKeyOn(host, href);
   const pageScoped = bgPageScopedHost(host);
 
   // The person's OWN report is checked first. Their explicit decision
@@ -290,10 +277,25 @@ async function blockSource(href, hostname) {
 
   // A trusted host is only ever blocked page by page, on an exact match.
   if (bgIsAllowlisted(host)) return pageKey && trustedPages.has(pageKey) ? "feed" : "";
+  // A shared host matches an entry for this exact page (one listed with its
+  // query, such as mediafire.com/?k3j2h1x9q), or an entry for this path (one
+  // listed without a query, which then also matches the same link carrying
+  // tracking parameters). Never a bare homepage: an entry for the homepage is
+  // the whole site, and a feed cache written before 1.2.x may still hold one.
   if (guardianHostOnList(host, GUARDIAN_PATH_MATCH_HOSTS)) {
-    return blockedUrls.has(guardianNormalizeUrl(href)) ? "feed" : "";
+    if (pageKey && blockedUrls.has(pageKey)) return "feed";
+    const norm = guardianNormalizeUrl(href);
+    return norm && norm !== bgOriginOf(href) && blockedUrls.has(norm) ? "feed" : "";
   }
   return blockedHosts.has(host) ? "feed" : "";
+}
+
+function bgOriginOf(href) {
+  try {
+    return new URL(href).origin.toLowerCase();
+  } catch {
+    return "";
+  }
 }
 
 async function isBlocked(href, hostname) {
@@ -324,15 +326,33 @@ function ingestFeedUrl(raw, hosts, urls, pages) {
   // A bare homepage gives an empty key and is dropped: it would be the whole
   // site again.
   if (bgIsAllowlisted(host)) {
-    const key = guardianTrustedPageKey(raw);
+    const key = guardianPageKey(raw);
     if (key && pages) pages.push(key);
     return;
   }
 
-  // One hostname, many unrelated tenants: match the path, never the host.
+  // One hostname, many unrelated tenants: match the page, never the host.
+  // An entry WITH a query is kept whole (its page key): on these hosts the
+  // query is often what names the file or paste (mediafire.com/?k3j2h1x9q,
+  // pastebin.com/raw.php?i=AbCd1234), and dropping it used to turn one listed
+  // link into a warning on the homepage and on every other link to the same
+  // endpoint. An entry with no query keeps its path, so it still matches the
+  // same link with tracking parameters added. A bare homepage is dropped: it
+  // would be the whole site again.
   if (guardianHostOnList(host, GUARDIAN_PATH_MATCH_HOSTS)) {
-    const norm = guardianNormalizeUrl(raw);
-    if (norm) urls.push(norm);
+    let hasQuery = false;
+    try {
+      hasQuery = !!new URL(raw).search;
+    } catch {
+      return;
+    }
+    if (hasQuery) {
+      const key = guardianPageKey(raw);
+      if (key) urls.push(key);
+    } else {
+      const norm = guardianNormalizeUrl(raw);
+      if (norm && norm !== bgOriginOf(raw)) urls.push(norm);
+    }
     return;
   }
 
@@ -763,18 +783,70 @@ function bgSenderPage(sender) {
 // site). Local file: demo pages have no real hostname, so they are exempt
 // from the hostname match.
 function bgDismissalAccepted(msg, sender) {
-  if (!msg || !msg.remember || msg.source !== "website") return false;
+  if (!msg || !msg.remember) return false;
+  if (!String(msg.hostname || "")) return false;
+  return bgTopFrameSameSite(msg, sender);
+}
+
+// Is this "This is not a scam" from the top frame of the very site it names?
+// Then it may take the red "!" off the tab, whether or not it asks to be
+// remembered: the person has looked at the warning on this page and said no.
+// A warning relayed into the page from a fake sign-in frame is dismissed with
+// remember:false (the top site was never the one in question, so nothing may
+// be recorded against it), and it must still clear the badge, or the person
+// would be left with a "!" that nothing on the page can take away. The same
+// goes for a local file: demo page, which names no hostname of its own.
+function bgTopFrameSameSite(msg, sender) {
+  if (!msg || msg.source !== "website") return false;
   if (!sender || sender.frameId !== 0) return false;
-  const host = String(msg.hostname || "").toLowerCase();
-  if (!host) return false;
   const page = bgSenderPage(sender);
   if (page.isFile) return true;
+  const host = String(msg.hostname || "").toLowerCase();
+  if (!host) return false;
   return host === page.host || host === page.tabHost;
+}
+
+// Where a dismissal about this page is kept in guardianDismissals, and which
+// stored entries apply to it.
+//   - On a page-scoped host (trusted, or shared by many unrelated people) the
+//     entry is the page key, and only that exact entry counts. One dismissal
+//     on storage.googleapis.com/bucket-a used to cover the whole host, so a
+//     listed phishing page in somebody else's bucket was quietly softened.
+//     A homepage there has no key and is never remembered: it is the site.
+//   - Everywhere else the entry is the hostname and covers its subdomains, as
+//     before, and page-key entries are ignored.
+function bgDismissalScope(host, url) {
+  const pageScoped = bgPageScopedHost(host);
+  return { host, pageScoped, key: pageScoped ? bgPageKeyOn(host, url) : host };
+}
+
+function bgDismissalApplies(stored, scope) {
+  const d = String(stored || "");
+  if (scope.pageScoped) return !!scope.key && d === scope.key;
+  if (!d || d.includes("://")) return false;
+  return scope.host === d || scope.host.endsWith("." + d);
+}
+
+// The guardianUserAllowlist of 1.0 (one click trusted a host for good) counts
+// as "quiet" on ordinary hosts only. On a page-scoped host a whole-host entry
+// is exactly what the line above refuses to honour.
+function bgLegacyTrustApplies(d, scope) {
+  if (scope.pageScoped || !d || String(d).includes("://")) return false;
+  return scope.host === d || scope.host.endsWith("." + d);
+}
+
+// The address of the page a top-frame message came from, from the browser's
+// own record and only if it is on `host`.
+function bgSenderUrlOn(sender, host) {
+  for (const u of [sender && sender.url, sender && sender.tab && sender.tab.url]) {
+    if (typeof u === "string" && guardianHostOf(u) === host) return u;
+  }
+  return "";
 }
 
 // Log a reported false positive and, for an accepted full-page website
 // dismissal, record that the person disagreed so the next warning on that
-// host is gentler.
+// page (or host) is gentler.
 async function recordMistake(msg, sender) {
   const store = await chrome.storage.local.get(["mistakes", "guardianDismissals"]);
   const mistakes = store.mistakes || [];
@@ -808,25 +880,49 @@ async function recordMistake(msg, sender) {
   // It used to withdraw them ("un-report"), which let a scam page click its
   // own warning away and erase the person's report of it in the same move.
   // Withdrawing a report is done from the popup (withdrawReport).
+  //
+  // On a trusted or shared host the entry is the page key, never the host
+  // (see bgDismissalScope); a homepage there is logged but not remembered.
   if (bgDismissalAccepted(msg, sender)) {
     const host = String(msg.hostname).toLowerCase();
-    const counts = store.guardianDismissals || {};
-    counts[host] = Math.max(counts[host] || 0, 1);
-    set.guardianDismissals = counts;
+    const { key } = bgDismissalScope(host, bgSenderUrlOn(sender, host));
+    if (key) {
+      const counts = store.guardianDismissals || {};
+      counts[key] = Math.max(counts[key] || 0, 1);
+      set.guardianDismissals = counts;
+    }
   }
   await chrome.storage.local.set(set);
 }
 
 // "Stop reminding me" about this site, from the popup only: the person has
-// now said twice, deliberately, that this site is fine.
-async function silenceSite(hostname) {
-  const host = String(hostname || "").toLowerCase();
+// now said twice, deliberately, that this site is fine. On a trusted or
+// shared host it silences this one page, and a homepage there cannot be
+// silenced at all ("trusted-root"), for the same reason it cannot be
+// reported: its key would be the whole site.
+async function silenceSite(hostname, url) {
+  const host = bgRequestHost(hostname, url);
   if (!host) return { ok: false, reason: "no-host" };
+  const scope = bgDismissalScope(host, url);
+  if (!scope.key) return { ok: false, reason: "trusted-root" };
   const store = await chrome.storage.local.get("guardianDismissals");
   const counts = store.guardianDismissals || {};
-  counts[host] = 2;
+  counts[scope.key] = 2;
   await chrome.storage.local.set({ guardianDismissals: counts });
-  return { ok: true };
+  return { ok: true, scope: scope.pageScoped ? "page" : "site" };
+}
+
+// Drop every stored dismissal that applies to this page. Returns whether
+// anything changed.
+function bgDropDismissals(counts, scope) {
+  let changed = false;
+  for (const k of Object.keys(counts)) {
+    if (bgDismissalApplies(k, scope)) {
+      delete counts[k];
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 // Remember that the person corrected a download-ad neutralization on this
@@ -853,15 +949,18 @@ function bgRequestHost(hostname, url) {
 // On a trusted or shared host the report names that ONE PAGE (its page key),
 // never the site: reporting one phishing Google Form must not warn on every
 // Google Doc. A trusted homepage cannot be reported at all, because its page
-// key would be the whole site again. Everywhere else the hostname is stored,
-// which also covers the site's subdomains.
+// key would be the whole site again, and neither can any page of Gmail
+// (guardianPageKey gives no key there): Gmail keeps every view after the "#",
+// so a key would be the person's whole mailbox. Everywhere else the hostname
+// is stored, which also covers the site's subdomains.
 async function reportScam(hostname, url) {
   const host = bgRequestHost(hostname, url);
   if (!host) return { ok: false, reason: "no-host" };
+  const dscope = bgDismissalScope(host, url);
   let entry = host;
   let scope = "site";
-  if (bgPageScopedHost(host)) {
-    entry = guardianHostOf(url || "") === host ? guardianTrustedPageKey(url) : "";
+  if (dscope.pageScoped) {
+    entry = dscope.key;
     if (!entry) return { ok: false, reason: "trusted-root" };
     scope = "page";
   }
@@ -877,16 +976,14 @@ async function reportScam(hostname, url) {
   // Reporting a scam is how a person TAKES BACK a previous "this is not a
   // scam". Without this the old answer wins: the warning stays softened or
   // silent, the person presses Report, and nothing visibly changes. Clear
-  // both the dismissal counter and the legacy trusted entry for this host.
+  // the dismissals that apply to this page (on a trusted or shared host, the
+  // one for this page only) and, on an ordinary host, the legacy trusted
+  // entry for it.
   const counts = store.guardianDismissals || {};
-  let changed = false;
-  for (const h of Object.keys(counts)) {
-    if (host === h || host.endsWith("." + h)) { delete counts[h]; changed = true; }
-  }
-  if (changed) write.guardianDismissals = counts;
+  if (bgDropDismissals(counts, dscope)) write.guardianDismissals = counts;
 
   const ua = store.guardianUserAllowlist || [];
-  const keep = ua.filter((d) => !(host === d || host.endsWith("." + d)));
+  const keep = ua.filter((d) => !bgLegacyTrustApplies(d, dscope));
   if (keep.length !== ua.length) write.guardianUserAllowlist = keep;
 
   await chrome.storage.local.set(write);
@@ -895,14 +992,20 @@ async function reportScam(hostname, url) {
 }
 
 // "This is not a scam after all": withdraw the person's own report. Removes
-// every whole-site entry covering this host (as before) AND the exact page
-// entry for this address, so it undoes either kind of report.
+// the exact page entry for this address and, on an ordinary host, every
+// whole-site entry covering it, so it undoes either kind of report. On a
+// trusted or shared host a whole-site entry never counted (see blockSource),
+// so it is not touched: "googleapis.com" would also be a report about other
+// hosts that do not share the rule.
 async function withdrawReport(hostname, url) {
   const host = bgRequestHost(hostname, url);
   if (!host) return;
-  const pageKey = guardianHostOf(url || "") === host ? guardianTrustedPageKey(url) : "";
+  const pageKey = bgPageKeyOn(host, url);
+  const pageScoped = bgPageScopedHost(host);
   const drop = (d) =>
-    d.includes("://") ? !!pageKey && d === pageKey : host === d || host.endsWith("." + d);
+    d.includes("://")
+      ? !!pageKey && d === pageKey
+      : !pageScoped && (host === d || host.endsWith("." + d));
   const store = await chrome.storage.local.get(["guardianUserBlocklist", "mistakes"]);
   const keep = (store.guardianUserBlocklist || []).filter((d) => !drop(d));
   const mistakes = store.mistakes || [];
@@ -921,20 +1024,20 @@ async function withdrawReport(hostname, url) {
   }
 }
 
-async function clearDismissal(hostname) {
-  const host = (hostname || "").toLowerCase();
+// "Warn me here again": take back every dismissal that applies to this page
+// (on a trusted or shared host, the one for this page), and on an ordinary
+// host the legacy trusted entry too.
+async function clearDismissal(hostname, url) {
+  const host = bgRequestHost(hostname, url);
   if (!host) return;
+  const scope = bgDismissalScope(host, url);
   const store = await chrome.storage.local.get([
     "guardianDismissals",
     "guardianUserAllowlist"
   ]);
   const counts = store.guardianDismissals || {};
-  for (const h of Object.keys(counts)) {
-    if (host === h || host.endsWith("." + h)) delete counts[h];
-  }
-  const ua = (store.guardianUserAllowlist || []).filter(
-    (d) => !(host === d || host.endsWith("." + d))
-  );
+  bgDropDismissals(counts, scope);
+  const ua = (store.guardianUserAllowlist || []).filter((d) => !bgLegacyTrustApplies(d, scope));
   await chrome.storage.local.set({
     guardianDismissals: counts,
     guardianUserAllowlist: ua
@@ -951,9 +1054,10 @@ async function clearDismissal(hostname) {
 async function siteState(url) {
   const host = guardianHostOf(url || "");
   if (!host) return { state: "none", scope: "site", host: "" };
-  const pageScoped = bgPageScopedHost(host);
+  const dscope = bgDismissalScope(host, url);
+  const pageScoped = dscope.pageScoped;
   const scope = pageScoped ? "page" : "site";
-  const pageKey = guardianTrustedPageKey(url);
+  const pageKey = guardianPageKey(url);
   const store = await chrome.storage.local.get([
     "guardianUserBlocklist",
     "guardianDismissals",
@@ -966,8 +1070,10 @@ async function siteState(url) {
   if (reported) return { state: "reported", scope, host };
   let level = 0;
   const counts = store.guardianDismissals || {};
-  for (const h of Object.keys(counts)) if (hit(h)) level = Math.max(level, counts[h] || 0);
-  if (level >= 2 || (store.guardianUserAllowlist || []).some(hit)) {
+  for (const k of Object.keys(counts)) {
+    if (bgDismissalApplies(k, dscope)) level = Math.max(level, counts[k] || 0);
+  }
+  if (level >= 2 || (store.guardianUserAllowlist || []).some((d) => bgLegacyTrustApplies(d, dscope))) {
     return { state: "quiet", scope, host };
   }
   return { state: level === 1 ? "soft" : "none", scope, host };
@@ -999,8 +1105,23 @@ function bgWithoutFragment(url) {
   return String(url || "").split("#")[0];
 }
 
-function flagTab(tabId, reason, url) {
-  const flag = { reason: String(reason || "").slice(0, 300), url: String(url || ""), at: Date.now() };
+// The note kept for a warned tab:
+//   reason      what the warning said
+//   url         the page's address without its "#..." (the fragment never
+//               changes the page, and the popup compares without it). For a
+//               warning raised by a fake sign-in frame, when Chrome does not
+//               give the worker the tab's address, this is "": the worker does
+//               not invent an address it was never told.
+//   documentId  the warned document, for a warning from the top frame, so
+//               the probe below reaches that document and no other
+//   at          when
+function flagTab(tabId, reason, url, documentId) {
+  const flag = {
+    reason: String(reason || "").slice(0, 300),
+    url: bgWithoutFragment(url),
+    at: Date.now()
+  };
+  if (typeof documentId === "string" && documentId) flag.documentId = documentId;
   tabFlags.set(tabId, flag);
   bgQuiet(() => chrome.storage.session.set({ ["flag:" + tabId]: flag }));
   if (chrome.action) {
@@ -1033,29 +1154,58 @@ async function tabFlagFor(tabId) {
   }
 }
 
+// Is the warned page still there, still warning? Asked of the tab's TOP
+// frame, and of the warned document itself when the warning came from the top
+// frame (a new document, after a real navigation, cannot answer for it).
+// The page scanner's top frame answers {flagged, href}: flagged is true while
+// its full warning is up and the person has not dismissed it.
+//   - {flagged:true}: the same document, still warned. The flag stays, and
+//     its address follows the page (a scam can change its own address with
+//     history.replaceState without being a new page).
+//   - {flagged:false}, no answer, or an error (no such document any more, a
+//     chrome:// page, a page Guardian does not run on): cleared. A red "!"
+//     left on an innocent page would be a false alarm of its own.
+// The answer comes from Guardian's own content script; a web page cannot
+// send it.
+function bgProbeTabFlag(tabId, flag) {
+  const opts = { frameId: 0 };
+  if (flag.documentId) opts.documentId = flag.documentId;
+  return Promise.resolve()
+    .then(() => chrome.tabs.sendMessage(tabId, { type: "guardianStillHere" }, opts))
+    .catch(() => null)
+    .then(async (reply) => {
+      // Only act on the flag that was asked about. A new warning that landed
+      // while the question was out is not overruled by the old answer.
+      const now = await tabFlagFor(tabId);
+      if (!now || now.at !== flag.at) return;
+      if (reply && reply.flagged === true) {
+        const href = bgWithoutFragment(typeof reply.href === "string" ? reply.href : "");
+        if (href && href !== now.url) {
+          const moved = Object.assign({}, now, { url: href });
+          tabFlags.set(tabId, moved);
+          bgQuiet(() => chrome.storage.session.set({ ["flag:" + tabId]: moved }));
+        }
+        return;
+      }
+      clearTabFlag(tabId);
+    })
+    .catch(() => {});
+}
+
 if (chrome.tabs && chrome.tabs.onUpdated) {
   chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     if (!changeInfo) return;
-    // A new address: the warning was about the old page, not this one. A red
-    // "!" left on an innocent page would be a false alarm of its own.
-    // Compared without the "#..." part, which does not change the page.
-    //
-    // A page starting to load with no address given is cleared too. The
-    // address is only reported to extensions with access to that site, and
-    // Guardian's host permissions cover the two feeds only, so a real
-    // navigation can arrive looking exactly like that. A reload of the scam
-    // page itself is flagged again as soon as its scan finishes.
-    if (changeInfo.url !== undefined || changeInfo.status === "loading") {
+    // Something about the page changed: ask whether the warned page is still
+    // there (see bgProbeTabFlag). Asked on a new address and when a load
+    // finishes. A load STARTING is not enough on its own any more: Chrome
+    // reports a sub-frame's load (an advert refreshing, an iframe the page
+    // adds) as the tab loading, with no address, and clearing on that let a
+    // warned page wipe its own badge without going anywhere. A real
+    // navigation still ends in "complete", and by then the warned document is
+    // gone and cannot answer.
+    if (changeInfo.url !== undefined || changeInfo.status === "complete") {
       tabFlagFor(tabId)
-        .then((flag) => {
-          if (!flag) return;
-          if (
-            changeInfo.url === undefined ||
-            bgWithoutFragment(changeInfo.url) !== bgWithoutFragment(flag.url)
-          ) {
-            clearTabFlag(tabId);
-          }
-        })
+        .then((flag) => (flag ? bgProbeTabFlag(tabId, flag) : undefined))
         .catch(() => {});
     }
   });
@@ -1292,13 +1442,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   // The person pressed "This is not a scam" on a warning: record the false
-  // positive and, when it is an accepted top-frame dismissal of this very
-  // page, soften future warnings there (to level 1 at most; see
-  // recordMistake) and take the red "!" off this tab - the person has said
-  // the page is fine. It never withdraws a report.
+  // positive. From the top frame of this very site it takes the red "!" off
+  // this tab - the person has said the page is fine - whether or not it asks
+  // to be remembered (see bgTopFrameSameSite). Only when it asks, and is
+  // accepted, does it also soften future warnings there (to level 1 at most;
+  // see recordMistake). It never withdraws a report.
   if (msg.type === "reportMistake") {
-    const accepted = bgDismissalAccepted(msg, sender);
-    if (accepted && sender.tab && sender.tab.id !== undefined) clearTabFlag(sender.tab.id);
+    if (bgTopFrameSameSite(msg, sender) && sender.tab && sender.tab.id !== undefined) {
+      clearTabFlag(sender.tab.id);
+    }
     recordMistake(msg, sender)
       .then(() => sendResponse({ ok: true }))
       .catch(() => sendResponse({ ok: false }));
@@ -1326,16 +1478,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // dismissal. Routing this through reportMistake also softened future
   // warnings, so undoing a report left the site quieter than a site that had
   // never been reported at all.
+  // The tab's red "!" goes too: the person has just said, from the popup,
+  // that this page is fine, and a badge still saying otherwise would be a
+  // warning about a page they no longer think is a scam.
   if (msg.type === "withdrawReport") {
     withdrawReport(msg.hostname, msg.url)
-      .then(() => sendResponse({ ok: true }))
+      .then(() => {
+        if (Number.isInteger(msg.tabId)) clearTabFlag(msg.tabId);
+        sendResponse({ ok: true });
+      })
       .catch(() => sendResponse({ ok: false }));
     return true; // async response
   }
 
-  // "Warn me here again": take back the dismissal for one host.
+  // "Warn me here again": take back the dismissal for this page (or host).
   if (msg.type === "clearDismissals") {
-    clearDismissal(msg.hostname)
+    clearDismissal(msg.hostname, msg.url)
       .then(() => sendResponse({ ok: true }))
       .catch(() => sendResponse({ ok: false }));
     return true; // async response
@@ -1350,10 +1508,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true; // async response
   }
 
-  // "Stop reminding me" about this site: silence, reachable from the popup only.
+  // "Stop reminding me" about this site: silence, reachable from the popup
+  // only. Once it is accepted the tab's red "!" goes too, as for a withdrawn
+  // report: the person has now said twice that the page is fine.
   if (msg.type === "silenceSite") {
-    silenceSite(msg.hostname)
-      .then((r) => sendResponse(r))
+    silenceSite(msg.hostname, msg.url)
+      .then((r) => {
+        if (r && r.ok && Number.isInteger(msg.tabId)) clearTabFlag(msg.tabId);
+        sendResponse(r);
+      })
       .catch(() => sendResponse({ ok: false }));
     return true; // async response
   }
@@ -1410,8 +1573,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       // Noted here, and shown on the toolbar button, so the warning survives
       // the page deleting it (or never letting it be drawn). Same rule as the
       // overlay relay: an advert frame cannot put a "!" on a real page.
-      const tabUrl = sender.tab.url || (sender.frameId === 0 ? sender.url : "") || "";
-      flagTab(sender.tab.id, msg.reason, tabUrl);
+      // A fake sign-in frame's warning, with no tab address from Chrome, is
+      // kept with url "" rather than an address the worker was never given;
+      // only the top frame's warning names its document.
+      const top = sender.frameId === 0;
+      const tabUrl = sender.tab.url || (top ? sender.url : "") || "";
+      flagTab(sender.tab.id, msg.reason, tabUrl, top ? sender.documentId : undefined);
       chrome.tabs
         .sendMessage(sender.tab.id, {
           type: "guardianShowOverlay",

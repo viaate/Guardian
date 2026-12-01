@@ -15,7 +15,9 @@ const ok=m=>console.log("  ok   "+m);
 const path=require("path");
 const ROOT=path.resolve(__dirname,"..");
 process.chdir(ROOT);
-const lib=["data/strings.js","data/allowlist.js","data/ad-networks.js"]
+// data/page-key.js is the page key shared with the page scanner and the popup
+// (the worker kept its own copy until 1.2.x).
+const lib=["data/strings.js","data/allowlist.js","data/ad-networks.js","data/page-key.js"]
   .map(x=>fs.readFileSync(x,"utf8")).join("\n;\n");
 // the worker's importScripts is replaced by concatenating those files instead
 const bg=fs.readFileSync("background.js","utf8").replace(/^importScripts\([^)]*\);/m,"");

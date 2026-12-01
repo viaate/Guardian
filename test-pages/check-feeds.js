@@ -312,6 +312,72 @@ const openphishOk = (url) =>
       : bad("empty body: " + JSON.stringify(empty.store.blocklistStatus));
   }
 
+  // --- 9. entries on shared hosts name one page, never the site (C10) --------
+  // On hosts that front many unrelated people (file hosting, paste sites,
+  // shorteners) a feed entry used to lose its query, and a bare homepage was
+  // kept. One listed old-style MediaFire link (?k3j2h1x9q) then put a "reported
+  // by security researchers" warning on the MediaFire homepage and on every
+  // other ?id link, and one listed paste flagged every raw.php paste.
+  {
+    const body = [
+      "https://www.mediafire.com/?k3j2h1x9q",
+      "https://pastebin.com/raw.php?i=AbCd1234",
+      "https://bit.ly/",
+      "https://bit.ly/PathOnly",
+      "https://tinyurl.com/?",
+      ""
+    ].join("\n");
+    const w = makeWorker({ fetchImpl: (u) => (u.includes("openphish") ? text(body) : text("", 500)) });
+    await w.ctx.refreshBlocklist();
+    const urls = ((w.store.feedCache || {}).openphish || {}).urls || [];
+    const want = [
+      "https://www.mediafire.com?k3j2h1x9q",
+      "https://pastebin.com/raw.php?i=AbCd1234",
+      "https://bit.ly/PathOnly"
+    ];
+    JSON.stringify(urls) === JSON.stringify(want)
+      ? ok("shared-host entries keep their query, and bare homepages are dropped")
+      : bad("stored shared-host entries: " + JSON.stringify(urls));
+    const src = (u) => w.ctx.blockSource(u, "");
+    (await src("https://www.mediafire.com/?k3j2h1x9q")) === "feed" &&
+    (await src("https://www.mediafire.com/?k3j2h1x9q#top")) === "feed"
+      ? ok("the listed ?id link is blocked")
+      : bad("the listed MediaFire link was not blocked");
+    (await src("https://www.mediafire.com/")) === "" &&
+    (await src("https://www.mediafire.com/?other")) === "" &&
+    (await src("https://www.mediafire.com/file/abc/x.zip")) === ""
+      ? ok("...but not the homepage, another ?id link, or another file")
+      : bad("a listed MediaFire link spread to other pages");
+    (await src("https://pastebin.com/raw.php?i=AbCd1234")) === "feed" &&
+    (await src("https://pastebin.com/raw.php?i=Other999")) === "" &&
+    (await src("https://pastebin.com/raw.php")) === ""
+      ? ok("a listed paste flags that paste only, not every raw.php paste")
+      : bad("a listed paste spread to other pastes");
+    (await src("https://bit.ly/")) === "" && (await src("https://tinyurl.com/")) === ""
+      ? ok("a listed shortener homepage flags nothing")
+      : bad("a shortener homepage was blocked");
+    (await src("https://bit.ly/PathOnly?utm_source=mail")) === "feed" &&
+    (await src("https://bit.ly/Other")) === ""
+      ? ok("an entry with no query still matches its link with tracking parameters added")
+      : bad("a path-only shared-host entry no longer matches its own link");
+
+    // A cache written before this change can still hold a bare homepage.
+    const old = makeWorker({
+      seed: {
+        feedCache: {
+          openphish: {
+            hosts: [], pages: [], at: Date.now() - DAY,
+            urls: ["https://www.mediafire.com", "https://pastebin.com/raw.php"]
+          }
+        }
+      }
+    });
+    (await old.ctx.blockSource("https://www.mediafire.com/", "")) === "" &&
+    (await old.ctx.blockSource("https://www.mediafire.com/?any", "")) === ""
+      ? ok("an old cached homepage entry flags nothing")
+      : bad("an old cached homepage entry still blocks the homepage");
+  }
+
   console.log(fails === 0
     ? "PASS - the scam lists fail loudly, age out, and never leak the key"
     : "FAIL (" + fails + ")");
