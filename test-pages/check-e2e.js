@@ -1,0 +1,195 @@
+// The worker, the page and the popup together.
+//
+//   node test-pages/check-e2e.js
+//
+// Every other check tests one part against a stand-in for the others. Three
+// review rounds found that the bugs lived between the parts: the worker kept a
+// report to one page while the page applied a dismissal to the whole host; the
+// popup asked whichever frame answered first; the worker began asking the page
+// "is your warning still up?" before anything in the page answered. Each part
+// passed its own tests. This runs the real files against each other, through
+// a small Chrome in test-pages/lib/e2e-world.js.
+const { makeBrowser, navigate, openPopup, settle } = require("./lib/e2e-world.js");
+
+let fails = 0;
+const ok = (m) => console.log("  ok   " + m);
+const bad = (m) => { fails++; console.log("  FAIL: " + m); };
+const check = (cond, good, wrong) => (cond ? ok(good) : bad(wrong));
+const fire = async (B, tabId, info) => {
+  for (const f of B.W.updated) f(tabId, info, { id: tabId });
+  await settle(80);
+};
+const dismissBtn = (frame) => {
+  const b = frame.banners()[0];
+  return b && b.querySelector(".guardian-btn-secondary");
+};
+
+(async () => {
+  // --- 1. a scam page, start to finish --------------------------------------
+  console.log("a scam page, start to finish");
+  {
+    const B = makeBrowser();
+    const URL1 = "https://scam-example.top/alert";
+    let t = await navigate(B, 1, [{ url: URL1 }]);
+    let top = t.frames[0];
+    check(top.banners().length === 1 && B.badge.get(1) === "!",
+      "the page is warned about and the toolbar button turns red",
+      "warning " + top.banners().length + ", badge " + JSON.stringify(B.badge.get(1)));
+    let p = await openPopup(B, 1);
+    check(p.answer() === "flagged", "the popup opens with the warning",
+      "the popup opened with " + p.answer());
+
+    const banner = top.banners()[0];
+    top.click(dismissBtn(top), false); // the page's own script "clicks"
+    await settle();
+    check(banner.isConnected && !B.store.guardianDismissals && B.badge.get(1) === "!",
+      "a click made by the page's own script changes nothing",
+      "a synthetic click dismissed the warning or recorded something");
+
+    top.click(dismissBtn(top), true); // the person
+    await settle(80);
+    check(JSON.stringify(B.store.guardianDismissals) === '{"scam-example.top":1}' && !B.badge.get(1),
+      "the person's click softens the site once and takes the red mark off",
+      "after the person's click: " + JSON.stringify(B.store.guardianDismissals) + ", badge " + JSON.stringify(B.badge.get(1)));
+
+    t = await navigate(B, 1, [{ url: URL1 }]);
+    top = t.frames[0];
+    check(top.banners().length === 0 && top.strips().length === 1,
+      "next visit: the calm reminder instead of the full warning",
+      "next visit: " + top.banners().length + " warnings, " + top.strips().length + " strips");
+
+    p = await openPopup(B, 1);
+    check(!p.els["silence-btn"].hidden, "the popup offers to stop the reminders",
+      "the popup does not offer to stop the reminders");
+    await p.els["silence-btn"].click();
+    await p.els["silence-yes"].click();
+    await settle(80);
+    check(B.store.guardianDismissals["scam-example.top"] === 2,
+      "only the popup can silence a site", "silencing recorded " + JSON.stringify(B.store.guardianDismissals));
+    t = await navigate(B, 1, [{ url: URL1 }]);
+    check(t.frames[0].banners().length === 0 && t.frames[0].strips().length === 0,
+      "after silencing, the site is quiet", "after silencing the site still shows something");
+  }
+
+  // --- 2. a report on a big trusted site covers one page --------------------
+  console.log("a report on a trusted site covers one page");
+  {
+    const B = makeBrowser();
+    const A = "https://docs.google.com/forms/d/e/AAA-phish/viewform";
+    const N = "https://docs.google.com/forms/d/e/BBB-other/viewform";
+    let t = await navigate(B, 4, [{ url: A, text: "Please enter your bank password." }]);
+    let p = await openPopup(B, 4);
+    await p.els["report-btn"].click();
+    await settle(80);
+    check(JSON.stringify(B.store.guardianUserBlocklist) === JSON.stringify([A]),
+      "reporting a Google Form stores that form, not docs.google.com",
+      "the report stored " + JSON.stringify(B.store.guardianUserBlocklist));
+    t = await navigate(B, 4, [{ url: A, text: "Please enter your bank password." }]);
+    p = await openPopup(B, 4);
+    check(t.frames[0].banners().length === 1 && B.badge.get(4) === "!" && p.answer() === "flagged",
+      "the reported form is warned about, and the popup agrees",
+      "the reported form: " + t.frames[0].banners().length + " warnings, popup " + p.answer());
+    const t2 = await navigate(B, 5, [{ url: N, text: "Please enter your bank password." }]);
+    p = await openPopup(B, 5);
+    check(t2.frames[0].banners().length === 0 && (await p.press()) === "ok",
+      "another form on docs.google.com is left alone", "another Google Form was warned about");
+
+    t.frames[0].click(dismissBtn(t.frames[0]), true);
+    await settle(80);
+    check(JSON.stringify(B.store.guardianDismissals) === JSON.stringify({ [A]: 1 }),
+      "dismissing it is remembered for that form only",
+      "the dismissal was stored as " + JSON.stringify(B.store.guardianDismissals));
+  }
+
+  // --- 3. one tenant of a shared host cannot quiet another ------------------
+  console.log("one tenant of a shared host cannot quiet another");
+  {
+    const listed = "https://storage.googleapis.com/bucket-b/login.html";
+    const B = makeBrowser({ feedCache: { openphish: { hosts: [], urls: [listed], pages: [], at: Date.now(), v: 2 } } });
+    const t = await navigate(B, 6, [{ url: "https://storage.googleapis.com/bucket-a/alert.html" }]);
+    t.frames[0].click(dismissBtn(t.frames[0]), true);
+    await settle(80);
+    const t2 = await navigate(B, 7, [{ url: listed, text: "Sign in" }]);
+    const p = await openPopup(B, 7);
+    check(t2.frames[0].banners().length === 1 && B.badge.get(7) === "!" && p.answer() === "flagged",
+      "a listed page in another bucket still gets the full warning",
+      "a dismissal in bucket-a quieted bucket-b: " + t2.frames[0].banners().length + " warnings");
+  }
+
+  // --- 4. sub-frames ---------------------------------------------------------
+  console.log("sub-frames");
+  {
+    const B = makeBrowser();
+    const t = await navigate(B, 8, [
+      { url: "https://news-example.test/story", text: "Local news. The council met on Tuesday." },
+      { url: "https://evil-login.top/frame", frameId: 5, password: true, ancestors: ["https://news-example.test"],
+        text: "Sign in to your Microsoft account. Your computer is infected with a virus. Call Microsoft support now on 1-800-555-0142." }
+    ]);
+    const p = await openPopup(B, 8);
+    check(t.frames[0].banners().length === 1 && B.badge.get(8) === "!" && p.answer() === "flagged",
+      "a fake sign-in window in a frame warns the whole tab, and the popup says so",
+      "a credential frame: " + t.frames[0].banners().length + " top warnings, popup " + p.answer());
+  }
+  for (const [label, TOP, want] of [["a trusted page", "https://www.youtube.com/watch?v=abc", "ok"],
+                                    ["an ordinary page", "https://news-example.test/story", "partial"]]) {
+    const B = makeBrowser();
+    const t = await navigate(B, 10, [
+      { url: TOP, text: "An ordinary page about gardening." },
+      { url: "https://widget-cdn.example/creative", frameId: 7, ancestors: [new URL(TOP).origin],
+        text: "Your computer is infected with a virus. Call Microsoft support now on 1-800-555-0142." }
+    ]);
+    let p = await openPopup(B, 10);
+    const first = await p.press();
+    t.frames.reverse(); // the advert frame now answers first
+    p = await openPopup(B, 10);
+    const second = await p.press();
+    check(first === want && second === want && t.frames.every((f) => f.banners().length === 0),
+      label + " with a scareware advert frame: the popup asks the page, not the advert (" + want + ")",
+      label + ": answered " + first + " then " + second);
+  }
+
+  // --- 5. the red mark on the toolbar button --------------------------------
+  // The worker asks the page "is your warning still up?" before keeping it.
+  console.log("the red mark on the toolbar button");
+  {
+    const SCAM = "https://scam-example.top/alert";
+    const B = makeBrowser();
+    let t = await navigate(B, 3, [{ url: SCAM }]);
+    await fire(B, 3, { status: "loading" });
+    await fire(B, 3, { status: "complete" });
+    let p = await openPopup(B, 3);
+    check(B.badge.get(3) === "!" && p.answer() === "flagged",
+      "an advert reloading inside the page leaves it red",
+      "an iframe load wiped the warning: badge " + JSON.stringify(B.badge.get(3)) + ", popup " + p.answer());
+
+    const top = t.frames.find((f) => f.frameId === 0);
+    const NEXT = "https://scam-example.top/thanks";
+    top.ctx.location.href = NEXT; top.ctx.location.pathname = "/thanks"; t.url = NEXT;
+    await fire(B, 3, { url: NEXT });
+    p = await openPopup(B, 3);
+    check(B.badge.get(3) === "!" && p.answer() === "flagged",
+      "the page rewriting its own address keeps it red, and the popup follows",
+      "a same-page address change wiped the warning: popup " + p.answer());
+
+    t = await navigate(B, 3, [{ url: "https://news-example.test/story", text: "An ordinary page about gardening." }]);
+    await fire(B, 3, { status: "complete" });
+    p = await openPopup(B, 3);
+    check(!B.badge.get(3) && p.answer() !== "flagged",
+      "going to an ordinary page clears it", "the red mark followed the person to an ordinary page");
+
+    const B2 = makeBrowser();
+    await navigate(B2, 4, [{ url: SCAM }]);
+    B2.tabs.set(4, { url: "chrome://newtab/", frames: [] });
+    await fire(B2, 4, { status: "complete" });
+    check(!B2.badge.get(4), "going somewhere Guardian cannot run clears it",
+      "the red mark stayed on a page Guardian cannot see");
+  }
+
+  console.log(fails === 0
+    ? "PASS - the worker, the page and the popup agree with each other"
+    : "FAIL (" + fails + ")");
+  process.exit(fails === 0 ? 0 : 1);
+})().catch((e) => {
+  console.log("FAIL: the test itself threw: " + (e && e.stack || e));
+  process.exit(1);
+});

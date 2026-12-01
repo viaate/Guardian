@@ -60,6 +60,8 @@ const KEEP_TESTS = [
   "test-pages/check-page-trust.js",
   "test-pages/check-popup-verdicts.js",
   "test-pages/check-email-corpus.js",
+  "test-pages/check-e2e.js",
+  "test-pages/lib/e2e-world.js",
   "test-pages/neutralizer-selftest.html"
 ];
 
@@ -104,6 +106,7 @@ const note = [
   "    node test-pages/check-page-trust.js a web page cannot dismiss or hide a warning",
   "    node test-pages/check-popup-verdicts.js  the popup's answers",
   "    node test-pages/check-email-corpus.js    scam emails caught, real ones left alone",
+  "    node test-pages/check-e2e.js        the worker, the page and the popup together",
   "",
   "test-pages/neutralizer-selftest.html is the browser half: open it and the",
   "title should read PASS.",
