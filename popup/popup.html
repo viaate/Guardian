@@ -38,7 +38,11 @@
   <div id="answer" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 
   <button id="report-btn" class="report-link">Report this page as a scam</button>
-  <div id="report-done" class="report-done" hidden></div>
+  <!-- The outcome of every action ("Thank you...", "That did not work"), so it
+       is announced like the answer above. tabindex="-1" lets the popup move
+       focus here after an action hides the button that had it, without adding
+       a tab stop. -->
+  <div id="report-done" class="report-done" role="status" aria-live="polite" tabindex="-1" hidden></div>
 
   <div class="setting-note" id="quiet-note" style="padding-left:0" hidden></div>
   <!-- Only in the softened state: go fully quiet, after a confirmation. Kept

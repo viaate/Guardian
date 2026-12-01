@@ -17,6 +17,11 @@
 //   - a dead scam-list download was visible nowhere;
 //   - "Report to Google" sent the full address, query string and all, without
 //     saying so.
+// And from the round-2 adversarial review (sections 7-13): a scam-looking
+// iframe answering for the whole page, the flag lost after a #fragment, a
+// password page called "quiet", undo actions that left the red answer up,
+// Gmail reported as a whole mailbox, a dead list hidden behind "needs a key",
+// the port missing from the Google preview, and focus lost after each action.
 //
 // Detection itself is NOT under test here. Where a case needs a particular
 // rules score it replaces guardianAnalyze with a stub, so a change to the
@@ -58,21 +63,33 @@ const KINDS = ["scam", "flagged", "ok", "partial", "careful", "signin", "remote"
                "links", "lookalike", "quiet", "cant"];
 
 // --- a stub DOM, just deep enough for popup.js ------------------------------
+// The element that last took keyboard focus, as document.activeElement would.
+let activeEl = null;
 function makeEl(tag, id) {
   const listeners = {};
+  let hidden = false;
+  let disabled = false;
   const e = {
     tag, id: id || "", children: [], style: {}, attrs: {}, _text: "",
-    className: "", hidden: false, disabled: false, checked: false,
+    className: "", checked: false,
     href: "", target: "", rel: "", focused: false,
+    // As in Chrome: hiding or disabling the focused element drops the focus
+    // to the page body. That is how every action here used to strand a
+    // keyboard user.
+    get hidden() { return hidden; },
+    set hidden(v) { hidden = !!v; if (hidden && activeEl === e) activeEl = null; },
+    get disabled() { return disabled; },
+    set disabled(v) { disabled = !!v; if (disabled && activeEl === e) activeEl = null; },
     classList: { add() {}, remove() {}, contains: () => false },
     appendChild(c) { e.children.push(c); return c; },
     setAttribute(k, v) { e.attrs[k] = String(v); },
     getAttribute(k) { return k in e.attrs ? e.attrs[k] : null; },
     addEventListener(type, f) { (listeners[type] = listeners[type] || []).push(f); },
-    focus() { e.focused = true; },
-    // What a real click does: run every listener, and let the test wait for
-    // the async ones to finish.
+    focus() { e.focused = true; activeEl = e; },
+    // What a real click does: focus the button, run every listener, and let
+    // the test wait for the async ones to finish.
     async click() {
+      if (tag === "button") activeEl = e;
       await Promise.all((listeners.click || []).map((f) => f({ isTrusted: true })));
     },
     get textContent() { return e._text + e.children.map((c) => c.textContent).join(""); },
@@ -98,8 +115,14 @@ const find = (el, pred) => {
 // opts.facts      what reading the page returns (executeScript)
 // opts.analyze    a fixed rules result, or omitted for the real engine
 // opts.storage    chrome.storage.local contents
+// opts.pageReply  the TOP frame's answer to guardianCollect (undefined: silent)
+// opts.subFrameReply  an iframe's answer. Without a frameId Chrome delivers to
+//                 every frame and the first reply wins; the iframe is modelled
+//                 as the one that answers first.
 async function openPopup(opts) {
   const sent = [];
+  const tabSent = [];
+  activeEl = null;
   const els = {};
   for (const d of ELEMENTS) {
     els[d.id] = makeEl(d.tag, d.id);
@@ -143,8 +166,15 @@ async function openPopup(opts) {
       },
       tabs: {
         query: async () => [{ id: 7, url }],
-        sendMessage: (tabId, msg, cb) => {
-          if (cb) { cb(opts.pageReply || undefined); return undefined; }
+        // chrome.tabs.sendMessage(tabId, message, options?, callback?)
+        sendMessage: (tabId, msg, options, cb) => {
+          if (typeof options === "function") { cb = options; options = undefined; }
+          tabSent.push({ tabId, msg, options });
+          const toTop = options && options.frameId === 0;
+          const reply = toTop
+            ? opts.pageReply
+            : (opts.subFrameReply !== undefined ? opts.subFrameReply : opts.pageReply);
+          if (cb) { cb(reply || undefined); return undefined; }
           return Promise.resolve();
         }
       },
@@ -183,7 +213,10 @@ async function openPopup(opts) {
     return { kind, cls: a.className, text: a.textContent, main };
   };
   const press = async () => { await els["check-btn"].click(); await settle(); return answer(); };
-  return { els, sent, answer, press, storage, storageAsked, settle };
+  return {
+    els, sent, tabSent, answer, press, storage, storageAsked, settle,
+    focused: () => activeEl
+  };
 }
 
 async function settle() {
@@ -431,10 +464,41 @@ const DAY = 24 * HOUR;
       openphish: { state: "stale", lastSuccess: now - 3 * DAY, count: 10, checkedAt: now },
       urlhaus: { state: "stale", lastSuccess: now - 5 * DAY, count: 10, checkedAt: now }
     }, T("feeds_stale", { age: T("age_days", { n: 3 }) })],
-    ["nothing ever downloaded", {
+    // Changed in round 3: this used to expect feeds_none, "Scam lists have
+    // not downloaded yet", which read as a list that is merely slow to start.
+    // The malware list here has FAILED (HTTP 410); with no list usable, that
+    // has to be said plainly.
+    ["nothing usable, one list failing with HTTP 410", {
       openphish: { state: "never", lastSuccess: 0, count: 0, checkedAt: now },
       urlhaus: urlhaus410
+    }, T("feeds_down")],
+    // ...but lists that simply have not run yet are still "not downloaded yet".
+    ["nothing has run yet", {
+      openphish: { state: "never", lastSuccess: 0, count: 0, checkedAt: now },
+      urlhaus: { state: "never", lastSuccess: 0, count: 0, checkedAt: now }
     }, T("feeds_none")],
+    // U11: the needs-key wording used to win over everything, so the only
+    // working list could be expired or failing and the line said nothing.
+    ["keyless build, phishing list expired", {
+      openphish: { state: "expired", lastSuccess: now - 20 * DAY, count: 10, checkedAt: now },
+      urlhaus: { state: "needs-key", lastSuccess: 0, count: 0, checkedAt: now }
+    }, T("feeds_down")],
+    ["keyless build, phishing list failing", {
+      openphish: { state: "failed", lastSuccess: 0, count: 0, checkedAt: now },
+      urlhaus: { state: "needs-key", lastSuccess: 0, count: 0, checkedAt: now }
+    }, T("feeds_down")],
+    ["keyless build, phishing list stale", {
+      openphish: { state: "stale", lastSuccess: now - 3 * DAY, count: 10, checkedAt: now },
+      urlhaus: { state: "needs-key", lastSuccess: 0, count: 0, checkedAt: now }
+    }, T("feeds_stale", { age: T("age_days", { n: 3 }) })],
+    ["keyless build, phishing list not run yet", {
+      openphish: { state: "never", lastSuccess: 0, count: 0, checkedAt: now },
+      urlhaus: { state: "needs-key", lastSuccess: 0, count: 0, checkedAt: now }
+    }, T("feeds_down")],
+    ["both lists expired", {
+      openphish: { state: "expired", lastSuccess: now - 20 * DAY, count: 10, checkedAt: now },
+      urlhaus: { state: "expired", lastSuccess: now - 30 * DAY, count: 10, checkedAt: now }
+    }, T("feeds_down")],
     ["a status saved by 1.1.x (keyed by URL)", {
       "https://openphish.com/feed.txt": { ok: true, at: now - HOUR, count: 300 },
       "https://urlhaus.abuse.ch/downloads/text_recent/": {
@@ -569,6 +633,294 @@ const DAY = 24 * HOUR;
     expect(msg && msg.url === FORM && msg.hostname === "docs.google.com",
       "withdrawing a page report sends the page address too",
       "withdrawReport was sent as " + JSON.stringify(msg));
+  }
+
+  // --- 7. which frame the popup asks (C5) ----------------------------------
+  // An advert or widget iframe that reads like a scam is kept silent by
+  // page-scan (a sub-frame may not warn about the page around it). Asked with
+  // no frameId, that iframe's "scam" was the first - on a trusted site the
+  // only - reply, and the popup called a legitimate page a scam.
+  console.log("which frame is asked");
+  const ADFRAME = {
+    title: "Ad", hostname: "widget-cdn.example", text: "VIRUS DETECTED call now",
+    score: 9, isScam: true, links: []
+  };
+  {
+    const p = await openPopup({ url: "https://www.youtube.com/watch?v=abc", subFrameReply: ADFRAME });
+    const a = await p.press();
+    expect(a.kind === "ok",
+      "a trusted page with a scam-looking iframe -> OK (the iframe is not asked)",
+      "a trusted page with a scam-looking iframe gave " + a.kind);
+    const asks = p.tabSent.filter((m) => m.msg.type === "guardianCollect");
+    expect(asks.length > 0 && asks.every((m) => m.options && m.options.frameId === 0),
+      "guardianCollect goes to frame 0 only",
+      "guardianCollect was sent as " + JSON.stringify(asks.map((m) => m.options)));
+  }
+  {
+    const p = await openPopup({
+      url: PAGE, facts: facts("Hello"), analyze: { score: 1, isScam: false },
+      pageReply: { title: "Account", hostname: "shop-example.test", text: "Hello", isScam: false },
+      subFrameReply: ADFRAME
+    });
+    const a = await p.press();
+    expect(a.kind === "partial",
+      "an ordinary page with a scam-looking iframe -> the top frame's answer",
+      "an ordinary page with a scam-looking iframe gave " + a.kind);
+  }
+  {
+    // Control: the top frame's own "scam" (a relayed fake-login warning sets
+    // it) is still heard.
+    const p = await openPopup({
+      url: PAGE, facts: facts("Hello"), analyze: { score: 1, isScam: false },
+      pageReply: { title: "Account", hostname: "shop-example.test", text: "", isScam: true }
+    });
+    const a = await p.press();
+    expect(a.kind === "scam", "the top frame's own 'scam' still answers scam",
+      "the top frame's 'scam' gave " + a.kind);
+  }
+
+  // --- 8. the flag survives a #fragment, and a sub-frame flag shows (C6/C9/U3-U5)
+  console.log("flag across a fragment");
+  for (const [name, flagUrl, tabUrl, want] of [
+    ["the page then set #x", PAGE, PAGE + "#x", "flagged"],
+    ["flagged at #a, now at #b", PAGE + "#a", PAGE + "#b", "flagged"],
+    ["a fake-login sub-frame flag (no address)", "", PAGE, "flagged"],
+    ["a different query is a different page", PAGE, PAGE + "?step=2", ""],
+    ["a different page with the same fragment", PAGE + "#x", "https://other.test/#x", ""]
+  ]) {
+    const p = await openPopup({
+      url: tabUrl,
+      worker: { tabStatus: () => ({ flagged: true, reason: REASON, url: flagUrl }) }
+    });
+    const a = p.answer();
+    expect(a.kind === want, name + " -> " + (want || "nothing"),
+      name + ": opened to " + JSON.stringify(a.kind));
+  }
+
+  // --- 9. a password page is never "staying quiet" (U1) ---------------------
+  // page-scan never softens a page with a password box: it shows the FULL
+  // warning however often the site was dismissed. The popup used to answer
+  // under it that Guardian was staying quiet.
+  console.log("password pages are never softened");
+  const pwdFacts = Object.assign(facts("Hello"), { pwd: true });
+  for (const [name, state, opts] of [
+    ["soft site, rules say scam", "soft", { facts: pwdFacts, analyze: { score: 9, isScam: true } }],
+    ["silenced site, rules say scam", "quiet", { facts: pwdFacts, analyze: { score: 9, isScam: true } }],
+    ["soft site, listed page", "soft", {
+      facts: pwdFacts, analyze: { score: 0, isScam: false },
+      worker: { checkUrl: () => ({ blocked: true, source: "feed" }) }
+    }],
+    ["soft site, the page says scam", "soft", {
+      facts: pwdFacts, analyze: { score: 0, isScam: false },
+      pageReply: { title: "x", hostname: "shop-example.test", text: "", isScam: true }
+    }]
+  ]) {
+    const p = await openPopup(Object.assign({ url: PAGE }, opts, {
+      worker: Object.assign({
+        siteState: () => ({ state, scope: "site", host: "shop-example.test" })
+      }, opts.worker || {})
+    }));
+    const a = await p.press();
+    expect(a.kind === "scam", "password page, " + name + " -> scam, not quiet",
+      "password page, " + name + " gave " + a.kind);
+  }
+  {
+    // Control: without a password box the dismissal is honoured, as before.
+    const p = await openPopup({
+      url: PAGE, facts: facts("Hello"), analyze: { score: 9, isScam: true },
+      worker: { siteState: () => ({ state: "soft", scope: "site", host: "shop-example.test" }) }
+    });
+    const a = await p.press();
+    expect(a.kind === "quiet", "no password box, soft site, rules say scam -> quiet",
+      "no password box on a soft site gave " + a.kind);
+  }
+
+  // --- 10. what the undo actions send, and the flag they take back (U2) -----
+  console.log("undo actions");
+  {
+    const p = await openPopup({
+      url: PAGE,
+      worker: {
+        siteState: () => ({ state: "reported", scope: "site", host: H }),
+        tabStatus: () => ({ flagged: true, reason: REASON, url: PAGE }),
+        withdrawReport: () => ({ ok: true })
+      }
+    });
+    expect(p.answer().kind === "flagged", "(a reported, flagged tab opens red)",
+      "the reported tab did not open red");
+    await p.els["report-btn"].click();
+    await p.settle();
+    const msg = p.sent.find((m) => m.type === "withdrawReport");
+    expect(msg && msg.hostname === H && msg.url === PAGE && msg.tabId === 7,
+      "withdrawReport carries hostname, url and tabId",
+      "withdrawReport was sent as " + JSON.stringify(msg));
+    expect(p.answer().kind === "" && p.els.answer.hidden,
+      "...and the red 'Guardian warned you' answer goes with the report",
+      "after withdrawing, the popup still shows " + p.answer().kind);
+    expect(p.focused() === p.els["report-done"],
+      "...and focus moves to the outcome", "focus after withdrawing is on " +
+        (p.focused() && p.focused().id));
+  }
+  {
+    const p = await openPopup({
+      url: PAGE,
+      worker: {
+        siteState: () => ({ state: "reported", scope: "site", host: H }),
+        tabStatus: () => ({ flagged: true, reason: REASON, url: PAGE }),
+        withdrawReport: () => ({ ok: false, reason: "nope" })
+      }
+    });
+    await p.els["report-btn"].click();
+    await p.settle();
+    expect(p.answer().kind === "flagged" && p.els["report-done"].textContent === T("popup_failed"),
+      "a refused withdrawal leaves the red answer up and says it did not work",
+      "a refused withdrawal: answer " + p.answer().kind + ", outcome " + p.els["report-done"].textContent);
+    expect(p.focused() === p.els["report-btn"],
+      "...with focus back on the button to try again",
+      "focus after a failure is on " + (p.focused() && p.focused().id));
+  }
+  {
+    let state = "soft";
+    const p = await openPopup({
+      url: PAGE,
+      worker: {
+        siteState: () => ({ state, scope: "site", host: H }),
+        tabStatus: () => ({ flagged: true, reason: REASON, url: PAGE }),
+        silenceSite: () => { state = "quiet"; return { ok: true }; }
+      }
+    });
+    await p.els["silence-btn"].click();
+    await p.els["silence-yes"].click();
+    await p.settle();
+    const msg = p.sent.find((m) => m.type === "silenceSite");
+    expect(msg && msg.hostname === H && msg.url === PAGE && msg.tabId === 7,
+      "silenceSite carries hostname, url and tabId",
+      "silenceSite was sent as " + JSON.stringify(msg));
+    expect(p.answer().kind === "", "...and the red answer goes once the site is silenced",
+      "after silencing, the popup still shows " + p.answer().kind);
+    expect(p.focused() === p.els["report-done"],
+      "...and focus moves to the outcome, not the undo button",
+      "focus after silencing is on " + (p.focused() && p.focused().id));
+  }
+  {
+    const p = await openPopup({
+      url: PAGE,
+      worker: {
+        siteState: () => ({ state: "soft", scope: "site", host: H }),
+        silenceSite: () => ({ ok: false, reason: "trusted-root" })
+      }
+    });
+    await p.els["silence-btn"].click();
+    await p.els["silence-yes"].click();
+    await p.settle();
+    expect(p.focused() === p.els["silence-no"],
+      "a refused silence puts focus back on the safe answer",
+      "focus after a refused silence is on " + (p.focused() && p.focused().id));
+  }
+  {
+    const p = await openPopup({
+      url: PAGE,
+      worker: {
+        siteState: () => ({ state: "quiet", scope: "site", host: H }),
+        clearDismissals: () => ({ ok: true })
+      }
+    });
+    await p.els["report-btn"].click();
+    await p.settle();
+    const msg = p.sent.find((m) => m.type === "clearDismissals");
+    expect(msg && msg.hostname === H && msg.url === PAGE,
+      "clearDismissals carries hostname and url",
+      "clearDismissals was sent as " + JSON.stringify(msg));
+    expect(p.focused() === p.els["report-done"], "...and focus moves to the outcome",
+      "focus after clearing is on " + (p.focused() && p.focused().id));
+  }
+  {
+    const p = await openPopup({ url: PAGE, worker: { siteState: () => ({ state: "soft", scope: "site", host: H }) } });
+    await p.els["silence-btn"].click();
+    expect(p.focused() === p.els["silence-no"], "the confirmation starts on 'No'",
+      "the confirmation starts on " + (p.focused() && p.focused().id));
+    await p.els["silence-no"].click();
+    expect(p.focused() === p.els["silence-btn"],
+      "'No' puts focus back on 'Stop the reminders'",
+      "focus after 'No' is on " + (p.focused() && p.focused().id));
+  }
+
+  // --- 11. pages that cannot be reported on their own (C4, U10) -------------
+  console.log("pages with no page of their own");
+  const GMAIL = "https://mail.google.com/mail/u/0/#inbox/FMfcgzScamMessage";
+  for (const [name, url, hidden] of [
+    ["a Gmail message", GMAIL, true],
+    ["the Gmail inbox", "https://mail.google.com/mail/u/0/#inbox", true],
+    ["a trusted homepage", "https://www.google.com/", true],
+    ["a shared host's homepage (pastebin)", "https://pastebin.com/", true],
+    ["a shared host's homepage (bit.ly)", "https://bit.ly/", true],
+    ["a page on a shared host", "https://pastebin.com/AbCd1234", false],
+    ["a page on a trusted host", FORM, false],
+    ["a search on a trusted host", "https://www.google.com/search?q=x", false],
+    ["an ordinary site's homepage (a site-wide report)", "https://shop-example.test/", false]
+  ]) {
+    const p = await openPopup({ url });
+    expect(p.els["report-btn"].hidden === hidden,
+      name + (hidden ? ": no report button" : ": the report button is offered"),
+      name + ": the report button is " + (p.els["report-btn"].hidden ? "hidden" : "shown"));
+  }
+  {
+    const p = await openPopup({ url: GMAIL });
+    expect(!p.els["quiet-note"].hidden &&
+           p.els["quiet-note"].textContent === T("popup_report_gmail"),
+      "Gmail points to its own 'Report phishing' instead",
+      "the Gmail hint is missing: " + JSON.stringify(p.els["quiet-note"].textContent));
+    // A press that lands before the state arrives still sends nothing.
+    await p.els["report-btn"].click();
+    await p.settle();
+    expect(!p.sent.some((m) => m.type === "reportScam") &&
+           !find(p.els["report-done"], (e) => e.tag === "a"),
+      "a press on Gmail reports nothing and builds no Safe Browsing link",
+      "a press on Gmail sent " + p.sent.map((m) => m.type).join(", "));
+  }
+  {
+    const p = await openPopup({ url: "https://www.google.com/" });
+    expect(p.els["quiet-note"].hidden, "no Gmail hint outside Gmail",
+      "the Gmail hint shows on google.com");
+  }
+  {
+    // Soft state on a page with no page key cannot be silenced (the worker
+    // refuses it), so the control is not offered.
+    const p = await openPopup({
+      url: "https://docs.google.com/",
+      worker: { siteState: () => ({ state: "soft", scope: "site", host: "docs.google.com" }) }
+    });
+    expect(p.els["silence-btn"].hidden, "no silence control where nothing can be silenced",
+      "the silence control is offered on a trusted homepage");
+  }
+
+  // --- 12. the Google preview keeps the port (U12) --------------------------
+  console.log("report preview");
+  {
+    const PORTED = "https://login-verify.test:8443/secure/verify?x=1";
+    const p = await openPopup({ url: PORTED, worker: { reportScam: () => ({ ok: true, scope: "site" }) } });
+    await p.els["report-btn"].click();
+    await p.settle();
+    const link = find(p.els["report-done"], (e) => e.tag === "a");
+    const sentUrl = link ? decodeURIComponent(link.href.split("?url=")[1] || "") : "";
+    expect(sentUrl === "https://login-verify.test:8443/secure/verify" &&
+           p.els["report-done"].textContent.includes(
+             T("popup_report_google_sends", { url: "login-verify.test:8443/secure/verify" })),
+      "the preview shows the port that the link actually sends",
+      "link " + sentUrl + " / preview " + p.els["report-done"].textContent);
+    expect(p.focused() === p.els["report-done"],
+      "after reporting, focus is on the thank-you (not the Google link)",
+      "focus after reporting is on " + (p.focused() && (p.focused().id || p.focused().tag)));
+  }
+
+  // --- 13. the outcome line is announced (U13) ------------------------------
+  console.log("accessibility");
+  {
+    const tag = (html.match(/<div id="report-done"[^>]*>/) || [""])[0];
+    expect(/\brole="status"/.test(tag) && /\baria-live="polite"/.test(tag) &&
+           /\btabindex="-1"/.test(tag),
+      "#report-done is a polite status region that can take focus",
+      "#report-done is " + tag);
   }
 
   console.log(fails === 0

@@ -66,8 +66,14 @@ const handler = js.slice(js.indexOf("checkBtn.addEventListener"), js.indexOf("//
 if (!handler.includes("const direct = await guardianCollectDirect")) bad("does not read the page directly");
 // In the MAIN flow (after the trusted-host branch, which legitimately asks the
 // page first) the direct read must come before the content-script question.
-const mainFlow = handler.slice(handler.indexOf("// Reported-scam blocklist."));
-if (mainFlow.indexOf("guardianCollectDirect") > mainFlow.indexOf("guardianAskPage")) {
+// Changed in round 3: the direct read now happens BEFORE the blocklist check
+// (whether the page asks for a password decides whether even a listed page
+// may be answered "quiet"), so slicing from "// Reported-scam blocklist." no
+// longer contained the read at all and this check passed without testing
+// anything. It is measured from the start of the main flow instead.
+const mainFlow = handler.slice(handler.indexOf("const quietState"));
+if (mainFlow.indexOf("guardianCollectDirect") < 0 ||
+    mainFlow.indexOf("guardianCollectDirect") > mainFlow.indexOf("guardianAskPage")) {
   bad("asks the content script before reading the page");
 }
 if (!handler.includes("} catch (e) {")) bad("no outer catch: an error leaves the button spinning");

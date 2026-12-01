@@ -357,9 +357,16 @@ footer {
    cannot tell which control they are on. */
 button:focus-visible,
 input:focus-visible,
-a:focus-visible {
+a:focus-visible,
+.report-done:focus-visible {
   outline: 3px solid var(--blue);
   outline-offset: 2px;
+}
+/* The outcome line takes focus only from the popup's own code, after an
+   action hid the button that had it. A mouse user does not need a ring
+   around a message. */
+.report-done:focus:not(:focus-visible) {
+  outline: none;
 }
 
 /* The findings behind an answer. Left-aligned and full size: this is the part
