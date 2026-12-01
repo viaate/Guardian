@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Guardian zoom check</title>
+  <!-- Manual check for the external review's zoom finding. At 200% zoom in a
+       short window (the review used a visible area of 672 x 402 CSS pixels),
+       "Close this page" started below the bottom edge of the warning, and
+       keyboard focus alone did not bring it into view. A reader who enlarges
+       text could miss the one action the warning asks them to take.
+
+       Open this file in Chrome, zoom to 200% (or size the window so the page
+       area is 672 x 402), and check that BOTH buttons are fully visible
+       without scrolling, for the full warning and for the remote-tool
+       caution. ?mode=remote shows the caution; ?long=1 adds the longest
+       finding list a real warning can carry.
+
+       It loads the extension's own builder and stylesheet, so it is checking
+       the real thing rather than a copy of it. Nothing here is a scam page:
+       no marker, no scam wording outside the warning Guardian itself draws. -->
+  <link rel="stylesheet" href="../banner/banner.css" />
+</head>
+<body>
+  <p>Background page content.</p>
+
+  <script src="../data/ad-networks.js"></script>
+  <script src="../data/allowlist.js"></script>
+  <script src="../data/typo-targets.js"></script>
+  <script src="../data/strings.js"></script>
+  <script src="../data/scam-phrases.js"></script>
+  <script src="../content/detector.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const mode = params.get("mode") === "remote" ? "remote" : "page";
+    const signals = [
+      guardianT("signal_reported"),
+      guardianT("signal_password"),
+      guardianT("signal_virus"),
+      guardianT("signal_urgency")
+    ];
+    if (params.get("long") !== "1") signals.length = 2;
+    const reason =
+      mode === "remote" ? guardianT("remote_text") : guardianT("reason_reported_site");
+    const banner = guardianBuildBanner(reason, mode, {
+      hostname: "example.test",
+      source: "website",
+      signals
+    });
+    document.documentElement.appendChild(banner);
+
+    // Report what is visible, so the check does not depend on eyeballing.
+    function report() {
+      const vh = window.innerHeight;
+      const out = [];
+      for (const sel of [".guardian-btn-primary", ".guardian-btn-secondary"]) {
+        const el = banner.querySelector(sel);
+        if (!el) { out.push(sel + ": missing"); continue; }
+        const r = el.getBoundingClientRect();
+        const visible = r.top >= 0 && r.bottom <= vh && r.height > 0;
+        out.push(sel + ": " + (visible ? "VISIBLE" : "NOT fully visible") +
+          " (top " + Math.round(r.top) + ", bottom " + Math.round(r.bottom) +
+          ", viewport " + vh + ")");
+      }
+      window.__guardianZoomReport = out;
+      return out;
+    }
+    window.addEventListener("resize", report);
+    report();
+  </script>
+</body>
+</html>
