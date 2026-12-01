@@ -420,9 +420,9 @@ const wiringFailsBefore = fails;
 const NEW_CATEGORIES = [
   ["advanceFee", "reason_advanceFee"], ["secrecy", "reason_secrecy"],
   ["familyEmergency", "reason_familyEmergency"], ["benefitsAsk", "reason_benefitsAsk"],
-  ["benefitsThreat", "reason_threats"], ["virusClaim", "reason_techSupport"],
+  ["benefitsThreat", "reason_threats"], ["virusClaim", "reason_virusEmail"],
   ["remoteAccessAsk", "reason_remoteAccess"], ["windfall", "reason_prizes"],
-  ["giftCardAskTu", "reason_giftCardAsk"], ["removalFee", "reason_techSupport"]
+  ["giftCardAskTu", "reason_giftCardAsk"], ["removalFee", "reason_virusEmail"]
 ];
 for (const [cat, key] of NEW_CATEGORIES) {
   const def = table[cat];
@@ -461,19 +461,20 @@ const WEB_COUNTS_1_1_2 = {
 const EMAIL_ONLY = ["secrecy", "familyEmergency", "benefitsAsk", "benefitsThreat",
                     "virusClaim", "remoteAccessAsk", "removalFee", "windfall",
                     "advanceFee", "giftCardAskTu"];
-// Claims, not requests. They describe a situation but ask for nothing, so they
-// may not unlock the spoofed-sender (+5) or Reply-To (+2) bonus on their own.
-const CLAIM_ONLY = ["virusClaim", "windfall", "secrecy", "familyEmergency", "benefitsThreat"];
+// None of them may unlock the spoofed-sender (+5) or Reply-To (+2) bonus: those
+// work exactly as in 1.1.2, unlocked only by 1.1.2's own categories. Real
+// senders whose names carry a brand word - "Humana Medicare", a campus
+// "Microsoft 365 Support" desk, an "Apple User Group", an "IRS Enrolled Agent"
+// - reached the full warning while the new wording could unlock them.
 const webFailsBefore = fails;
 for (const [cat, def] of Object.entries(table)) {
   if (EMAIL_ONLY.includes(cat)) {
     if (def.emailOnly !== true) bad(cat + " is scored on web pages; it must be emailOnly");
-    if (CLAIM_ONLY.includes(cat) !== (def.claimOnly === true)) {
-      bad(cat + (def.claimOnly ? " is" : " is not") + " marked claimOnly; expected the opposite");
-    }
+    if (def.noSenderBonus !== true) bad(cat + " could unlock the sender bonuses; it must be noSenderBonus");
     continue;
   }
   if (def.emailOnly) bad(cat + " was scored on the web in 1.1.2 and is now email only");
+  if (def.noSenderBonus) bad(cat + " is a 1.1.2 category and must still unlock the sender bonuses as it did");
   if (!(cat in WEB_COUNTS_1_1_2)) { bad("new web-scored category " + cat + ": new wording must be emailOnly"); continue; }
   if (def.phrases.length !== WEB_COUNTS_1_1_2[cat]) {
     bad(cat + " has " + def.phrases.length + " phrases; 1.1.2 had " + WEB_COUNTS_1_1_2[cat] +
@@ -481,6 +482,20 @@ for (const [cat, def] of Object.entries(table)) {
   }
 }
 for (const cat of EMAIL_ONLY) if (!table[cat]) bad("missing email-only category " + cat);
+// One phrase, one category. A category counts once however many of its phrases
+// match, so a phrase filed in two places quietly does the work of the wrong
+// one: the fake technician's "pay a service fee to remove" sat in the virus
+// CLAIM category as well as the removal-fee DEMAND category, which hid which
+// of them a repair shop's price was really triggering.
+{
+  const home = {};
+  for (const [cat, def] of Object.entries(table)) {
+    for (const p of def.phrases) {
+      if (home[p]) bad('"' + p + '" is in both ' + home[p] + " and " + cat);
+      else home[p] = cat;
+    }
+  }
+}
 // The moved wording must not be scored on the web through any other category.
 const webTable = vm.runInContext("GUARDIAN_PHRASES", web);
 for (const cat of EMAIL_ONLY) {
@@ -496,18 +511,18 @@ if (fails === webFailsBefore) {
 
 // Real senders whose display name carries a brand. guardianFindSpoofedBrand
 // sees "Medicare" or "Microsoft" in a name sent from another domain and the
-// spoofed-sender rule adds 5 - which, with any claim-only category alone,
-// reached the full warning on a Humana Part D email, a UnitedHealthcare
-// premium reminder, a legal-aid note about SSA rules and a campus help desk.
-// 1.1.2 scored all four 0. A claim alone no longer unlocks the bonus, so each
-// may score its one claim category (at most 3) and never the +5.
+// spoofed-sender rule adds 5. With the new email wording able to unlock it,
+// a Humana Part D email, a UnitedHealthcare premium reminder, a legal-aid
+// note about SSA rules and a campus help desk all reached the full warning.
+// 1.1.2 scored all four 0. No 1.2 category unlocks the bonus now, so each may
+// score its new wording (at most 3 here) and never the +5.
 console.log("\nLegitimate senders with a brand in their name (1.1.2: 0; no spoof bonus)");
-function scoreEmailFrom(subject, body, name, email) {
+function scoreEmailFrom(subject, body, name, email, replyTo) {
   return mail.guardianAnalyze({
     title: subject, text: body, hostname: "",
     hasPasswordField: false, hasEmailInput: false, suspiciousLinkHost: null,
     spoofedBrand: mail.guardianFindSpoofedBrand(name, email), senderEmail: email,
-    replyToDomain: "", isEmail: true
+    replyToDomain: replyTo ? mail.guardianReplyToMismatch(email, replyTo) : "", isEmail: true
   });
 }
 const BRAND_SENDERS = [
@@ -526,6 +541,57 @@ for (const [name, from, email, subject, body] of BRAND_SENDERS) {
   row("sender", name, "", r.score, (r.score < 5 ? "no bonus" : "SPOOF BONUS") + "   [" + r.categories.join(", ") + "]");
   if (r.score >= THRESHOLD) bad("a legitimate email from " + from + " gets the full warning (" + r.score + ")");
   else if (r.score >= 5) bad("a claim alone unlocked the spoofed-sender bonus for " + from + " (" + r.score + ")");
+}
+
+// Genuine mail exactly as Gmail delivers it - display name, sender and
+// Reply-To included - found by the final review round. Every one reached the
+// full warning through the email-only wording: descriptions of fees read as
+// demands (lottery withholding, sweepstakes tax forms, "there is no fee to
+// release your prize", a brokerage, an estate lawyer, the parish raffle in
+// Spanish); brand words in a sender's name; "mándame los códigos" meaning
+// postal, coupon or QR codes; a repair shop quoting its price. 1.1.2 scored
+// them all low; none may reach the warning now.
+console.log("\nGenuine mail with its real sender (must stay below " + THRESHOLD + ")");
+const REAL_MAIL = [
+  ["parish raffle (es)", "Parroquia San José", "oficina@sanjoseparroquia.org", null, "Rifa parroquial",
+   "¡Felicidades, Doña Elena! Usted ha ganado la colcha bordada en la rifa. Si prefiere recibirla por correo, debe pagar primero una tarifa de envío de $12."],
+  ["state lottery claim", "Pennsylvania Lottery", "claims@palottery.com", null, "Your prize claim",
+   "Congratulations, you have won $5,000. Federal withholding of 24% must be applied before your winnings can be released. Please bring your ID to a claim center."],
+  ["sweepstakes W-9", "HGTV Sweepstakes", "sweepstakes@hgtv.com", null, "Winner paperwork",
+   "Congratulations! Your signed W-9 and affidavit must be returned before the winnings can be released. There is no fee."],
+  ["no-fee notice", "Ohio Lottery", "secondchance@ohiolottery.com", null, "Second Chance drawing",
+   "You have won a Second Chance prize. There is no fee to release your prize. Real lotteries never ask you to pay."],
+  ["bank scam tip", "Fifth Third Bank", "alerts@53.com", null, "Fraud tip of the month",
+   "A real sweepstakes never charges a fee to release your winnings. If you get a letter saying you have won, call us first."],
+  ["lottery (es)", "Lotería de Puerto Rico", "info@loteria.pr.gov", null, "Su premio",
+   "Felicidades, usted ha ganado. La retención de impuestos se aplica antes de que se liberen sus ganancias."],
+  ["estate lawyer", "Whitaker Law", "chase@whitakerlaw.com", null, "Estate distribution",
+   "As you stand as the beneficiary of your aunt's estate, there is a small processing fee to release the funds from the estate account, deducted from your share."],
+  ["brokerage", "Wells Fargo Advisors", "noreply@wellsfargoadvisors.com", null, "Distribution request",
+   "We received your distribution request. We need your signed form before the funds can be released."],
+  ["campus help desk", "Microsoft 365 Support - Campus IT", "helpdesk@state.edu", null, "Your visit",
+   "During your visit we detected a virus on your laptop and removed it. Next time, please download remote access software from our site so we can help from home."],
+  ["volunteer helpers", "Apple User Group of Sun City", "helpers@suncityclubs.org", null, "Help from home",
+   "Our volunteers can help from home: download remote access software (we use TeamViewer) and call us when you are ready."],
+  ["town IT", "Town of Norton IT", "it@nortonma.gov", null, "Before your appointment",
+   "Before your appointment on Tuesday, please install remote access software from the IT page."],
+  ["library desk, Reply-To", "Springfield Library Tech Help", "techhelp@springfieldlibrary.org", "springfieldlibrary@teamdynamix.com", "Your visit",
+   "During your visit we detected a virus on your laptop and removed it. Next time, please download remote access software from our site so we can help from home."],
+  ["tax preparer", "Linda Park, EA - IRS Enrolled Agent", "linda@parktaxservices.com", null, "Your 2025 return",
+   "Hi Frank, to file your 2025 return please send us your Social Security number and your wife's, along with your 1099-R and SSA-1099. You can use our secure portal or call the office."],
+  ["repair shop pickup", "Main Street PC Repair", "service@mainstreetpc.com", null, "Your laptop is ready",
+   "Hi Joan, during the check-in we detected a virus on your laptop. Our service fee to remove the virus is $89 and the laptop is ready for pickup. If you'd prefer remote help next time, download remote access software from our website."],
+  ["postal codes (es)", "Parroquia San José", "oficina@sanjoseparroquia.org", null, "Canastas",
+   "Carmen, mándame los códigos postales de las familias para el envío de las canastas. Necesito la lista dentro de 24 horas."],
+  ["coupon codes (es)", "Lucía", "lucia.gomez@gmail.com", null, "Cupones",
+   "Abuela, mándame los códigos de los cupones de Walgreens que te llegaron por correo, el cupón de la farmacia expira hoy."],
+  ["QR tickets (es)", "Diego", "diego.r@gmail.com", null, "Entradas",
+   "Tío, envíame los códigos QR de las entradas para el concierto de esta noche. ¡Antes de que sea tarde!"]
+];
+for (const [name, from, email, replyTo, subject, body] of REAL_MAIL) {
+  const r = scoreEmailFrom(subject, body, from, email, replyTo);
+  row("real mail", name, "", r.score, (r.score < THRESHOLD ? "quiet" : "WARNED") + "   [" + r.categories.join(", ") + "]");
+  if (r.score >= THRESHOLD) bad("genuine mail from " + from + " gets the full warning (" + r.score + ")");
 }
 
 // ---------------------------------------------------------------------------

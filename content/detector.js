@@ -427,7 +427,7 @@ const GUARDIAN_SIGNAL_KEYS = {
   remoteAccessAsk: "signal_remoteAccess",
   windfall: "signal_prizes",
   giftCardAskTu: "signal_giftcard",
-  removalFee: "signal_virus"
+  removalFee: "signal_removalFee"
 };
 
 // What is actually wrong with this ADDRESS, in plain language. Everything here
@@ -570,7 +570,7 @@ function guardianAnalyze(opts) {
     if (def.phrases.some((p) => combined.includes(p))) {
       score += def.weight;
       matched.push({
-        category, weight: def.weight, reasonKey: def.reasonKey, claimOnly: !!def.claimOnly
+        category, weight: def.weight, reasonKey: def.reasonKey, noSenderBonus: !!def.noSenderBonus
       });
     }
   }
@@ -770,17 +770,17 @@ function guardianAnalyze(opts) {
   // does not match the sending address. Requires at least one non-urgency
   // scam category in the body so a real person named Chase writing
   // "do this right away" is never flagged as a fake bank.
-  // A brand in the display name only counts against a sender who is ASKING
-  // for something. Claim-only wording ("your Medicare coverage will be
-  // suspended", "we detected a virus on your computer") does not unlock it:
-  // a real insurer writing as "Humana Medicare" or a campus help desk as
-  // "Microsoft 365 Support" says exactly those things, and with the +5 below
-  // they reached the full warning. Categories mark this with claimOnly.
+  // The spoofed-sender (+5) and Reply-To (+2) bonuses work exactly as in 1.1.2:
+  // only 1.1.2's own categories can unlock them. Every category added since is
+  // marked noSenderBonus. With the new email wording able to unlock them, real
+  // senders whose names carry a brand word reached the full warning: "Humana
+  // Medicare" about a premium, a campus "Microsoft 365 Support" desk, an "Apple
+  // User Group" of volunteers, "Linda Park, EA - IRS Enrolled Agent".
   let spoofReason = null;
   if (
     opts.isEmail &&
     opts.spoofedBrand &&
-    matched.some((m) => m.category !== "urgency" && !m.claimOnly)
+    matched.some((m) => m.category !== "urgency" && !m.noSenderBonus)
   ) {
     score += 5;
     spoofReason = guardianT("reason_spoof", {
@@ -808,7 +808,7 @@ function guardianAnalyze(opts) {
   if (
     opts.isEmail &&
     opts.replyToDomain &&
-    matched.some((m) => m.category !== "urgency" && !m.claimOnly)
+    matched.some((m) => m.category !== "urgency" && !m.noSenderBonus)
   ) {
     score += 2;
     replyToReason = guardianT("reason_replyto", { domain: opts.replyToDomain });

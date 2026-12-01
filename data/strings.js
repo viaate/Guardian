@@ -225,6 +225,8 @@ const GUARDIAN_STRINGS = {
 
   es: {
     // Razones en lenguaje sencillo
+    reason_virusEmail: "This email says your computer has a virus. Real companies never email you about a virus and then ask you to pay, call, or let them control your computer.",
+    signal_removalFee: "It asks you to pay to have a virus removed",
     reason_techSupport: "Esta página finge ser un aviso de virus. Las empresas de verdad nunca muestran un número de teléfono así.",
     reason_threats: "Esta página usa amenazas para asustarlo. Las agencias del gobierno nunca amenazan así por internet.",
     reason_credentials: "Esta página lo está apurando para que escriba su contraseña o sus datos personales.",
@@ -412,6 +414,8 @@ const GUARDIAN_STRINGS = {
 
   de: {
     reason_techSupport: "Diese Seite gibt sich als Viruswarnung aus. Echte Firmen zeigen niemals eine Telefonnummer wie diese.",
+    reason_virusEmail: "Este correo dice que su computadora tiene un virus. Las empresas reales nunca le escriben sobre un virus para pedirle que pague, llame o deje que controlen su computadora.",
+    signal_removalFee: "Le pide pagar para eliminar un virus",
     reason_credentials: "Diese Seite will Sie drängen, Ihr Passwort oder persönliche Daten einzugeben.",
     reason_giftCardAsk: "Hier sollen Sie Geschenkkarten kaufen und die Codes weitergeben. Das ist immer Betrug, egal wer danach fragt.",
     reason_generic: "Diese Seite sieht nach Betrug aus.",

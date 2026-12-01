@@ -95,23 +95,15 @@ const GUARDIAN_PHRASES = {
   // (+2); the claim WITH the remote-access ask reaches 6, which is the scam.
   virusClaim: {
     weight: 2,
-    reasonKey: "reason_techSupport",
+    reasonKey: "reason_virusEmail",
     emailOnly: true,
-    claimOnly: true,
+    noSenderBonus: true,
     phrases: [
       "we detected a virus on your",
       "we have detected a virus on your",
       "we've detected a virus on your",
       "we detected viruses on your",
       "has detected a virus on your computer",
-      // The fake technician's call to action and his bill for removing the
-      // virus he invented. Email only: a repair shop's page charges "a service
-      // fee to remove the virus" too, and a help desk page says "call
-      // technical support immediately" next to its own toll-free number.
-      "call technical support immediately",
-      "pay a service fee to remove",
-      "service fee to remove the infection",
-      "service fee to remove the virus",
       // Spanish
       "hemos detectado un virus en su",
       "detectamos un virus en su",
@@ -128,6 +120,7 @@ const GUARDIAN_PHRASES = {
     weight: 2,
     reasonKey: "reason_remoteAccess",
     emailOnly: true,
+    noSenderBonus: true,
     phrases: [
       "install remote access software",
       "download remote access software",
@@ -147,14 +140,16 @@ const GUARDIAN_PHRASES = {
   // always wants paying; the library help desk did not.
   removalFee: {
     weight: 2,
-    reasonKey: "reason_techSupport",
+    reasonKey: "reason_virusEmail",
     emailOnly: true,
+    noSenderBonus: true,
+    // A DEMAND to pay for the removal. A repair shop's pickup email saying "our
+    // service fee to remove the virus is $89" states a price for work the
+    // person asked for, and got the full warning while that wording counted.
     phrases: [
       "pay a service fee to remove",
       "pay a fee to remove the virus",
       "pay a fee to remove the infection",
-      "service fee to remove the infection",
-      "service fee to remove the virus",
       "pague una tarifa para eliminar el virus",
       "pagar una tarifa de servicio para eliminar"
     ]
@@ -288,46 +283,32 @@ const GUARDIAN_PHRASES = {
   advanceFee: {
     weight: 3,
     reasonKey: "reason_advanceFee",
-    // Email only: on a web page it stacked with prizes' "you have won" and put
-    // the full warning on a parish raffle results page ("to receive your prize,
-    // you must pay the $12 shipping") and a lottery-tax explainer.
     emailOnly: true,
-    // Only the scam's own voice, talking to the reader. A fraud newsletter
-    // PARAPHRASES the scam - "they claim you won but must pay a fee to release
-    // your prize" - and "fee to release your prize" matched that newsletter
-    // and put a caution strip on it. "To claim your prize, you must pay" is
-    // the instruction itself.
+    noSenderBonus: true,
+    // DEMANDS only: the scammer telling the reader to pay before the money
+    // comes. Descriptions of fees are what genuine mail is full of - a state
+    // lottery's "withholding is applied before your winnings can be released",
+    // a brokerage's "we need your signed form before the funds can be
+    // released", a sweepstakes saying "there is no fee to release your prize",
+    // an estate lawyer's "a small processing fee to release the funds", a
+    // parish raffle's "debe pagar primero una tarifa de envío". All of those
+    // reached the full warning while this list described fees instead of
+    // demanding them.
     phrases: [
       "paid in advance before the funds",
       "to release your winnings, you must pay",
       "to release your winnings you must pay",
       "to claim your prize, you must pay",
       "to claim your prize you must pay",
-      // Spanish
+      "you must pay a fee to release",
+      "you must pay a processing fee",
       "para liberar sus ganancias, debe pagar",
       "para liberar sus ganancias debe pagar",
       "para reclamar su premio, debe pagar",
       "para reclamar su premio debe pagar",
-      // "To receive your prize, you must pay" is gone: a parish raffle email
-      // ("...the $12 shipping") and a lottery-tax explainer ("...federal
-      // withholding") said exactly that and got the full warning. The scam's
-      // tell is a fee to RELEASE or CLAIM money, not paying to receive it.
-      "before the winnings can be released",
-      "before the funds can be released",
-      "before your winnings can be released",
-      "antes de que se liberen los fondos",
-      "antes de que se liberen sus ganancias",
-      // A fee to release the money, the advance-fee scam's own words. Taken out
-      // once because a bank newsletter PAGE paraphrasing the scam got a caution
-      // strip; this category is now email-only, where an article like that also
-      // carries the advice wording that caps it.
-      "fee to release the funds",
-      "fee to release your inheritance",
-      "fee to release your winnings",
-      "fee to release your prize",
-      "tarifa para liberar los fondos",
-      "tarifa para liberar su herencia",
-      "debe pagar primero una tarifa",
+      "debe pagar una tarifa para liberar",
+      "debe pagar una tarifa de procesamiento",
+      "debe pagar primero una tarifa de procesamiento"
     ]
   },
 
@@ -370,7 +351,7 @@ const GUARDIAN_PHRASES = {
     weight: 3,
     reasonKey: "reason_prizes",
     emailOnly: true,
-    claimOnly: true,
+    noSenderBonus: true,
     phrases: [
       "unclaimed inheritance",
       "share for assisting",
@@ -449,9 +430,20 @@ const GUARDIAN_PHRASES = {
     weight: 5,
     reasonKey: "reason_giftCardAsk",
     emailOnly: true,
+    noSenderBonus: true,
+    // Only with the gift card in the sentence. "Mándame los códigos" on its own
+    // is everyday Spanish - postal codes for the parish food drive, the
+    // pharmacy coupon codes, the QR codes for tonight's concert - and with any
+    // urgency word it reached the full gift-card warning.
     phrases: [
-      "envíame los códigos",
-      "mándame los códigos"
+      "compra tarjetas de regalo y envíame",
+      "compra tarjetas de regalo y mándame",
+      "envíame los códigos de las tarjetas",
+      "mándame los códigos de las tarjetas",
+      "envíame los códigos de la tarjeta",
+      "mándame los códigos de la tarjeta",
+      "envíame una foto de la tarjeta",
+      "mándame una foto de la tarjeta"
     ]
   },
 
@@ -475,7 +467,7 @@ const GUARDIAN_PHRASES = {
     weight: 1,
     reasonKey: "reason_secrecy",
     emailOnly: true,
-    claimOnly: true,
+    noSenderBonus: true,
     phrases: [
       "don't tell mom or dad",
       "don't tell mom and dad",
@@ -528,7 +520,7 @@ const GUARDIAN_PHRASES = {
     weight: 2,
     reasonKey: "reason_familyEmergency",
     emailOnly: true,
-    claimOnly: true,
+    noSenderBonus: true,
     phrases: [
       "bail money",
       "money for bail",
@@ -576,7 +568,7 @@ const GUARDIAN_PHRASES = {
     weight: 3,
     reasonKey: "reason_threats",
     emailOnly: true,
-    claimOnly: true,
+    noSenderBonus: true,
     phrases: [
       "medicare coverage will be suspended",
       "medicare benefits will be suspended",
@@ -611,6 +603,7 @@ const GUARDIAN_PHRASES = {
     // Email only: a web form asking for these is how hospitals, pharmacies and
     // tax preparers verify identity. See guardianAnalyze.
     emailOnly: true,
+    noSenderBonus: true,
     phrases: [
       "confirm your medicare number",
       "reply with your medicare number",
