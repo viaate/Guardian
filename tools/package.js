@@ -55,6 +55,11 @@ const KEEP_TESTS = [
   "test-pages/check-remote.js",
   "test-pages/check-exemption.js",
   "test-pages/check-firstrun.js",
+  "test-pages/check-feeds.js",
+  "test-pages/check-trust.js",
+  "test-pages/check-page-trust.js",
+  "test-pages/check-popup-verdicts.js",
+  "test-pages/check-email-corpus.js",
   "test-pages/neutralizer-selftest.html"
 ];
 
@@ -94,6 +99,11 @@ const note = [
   "    node test-pages/check-worker.js     service worker behaviour",
   "    node test-pages/check-warnings.js   warning ladder and impersonation",
   "    node test-pages/check-firstrun.js   a brand-new install, and hangs",
+  "    node test-pages/check-feeds.js      scam-list downloads, errors and age",
+  "    node test-pages/check-trust.js      who may change protection, trusted pages",
+  "    node test-pages/check-page-trust.js a web page cannot dismiss or hide a warning",
+  "    node test-pages/check-popup-verdicts.js  the popup's answers",
+  "    node test-pages/check-email-corpus.js    scam emails caught, real ones left alone",
   "",
   "test-pages/neutralizer-selftest.html is the browser half: open it and the",
   "title should read PASS.",
