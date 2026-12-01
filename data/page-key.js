@@ -27,7 +27,9 @@ function guardianPageKey(href) {
     return "";
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return "";
-  const host = u.hostname.toLowerCase();
+  // "mail.google.com." is mail.google.com: the trailing dot of a fully
+  // qualified name must not take a page out of these rules.
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
   if (GUARDIAN_FRAGMENT_APP_HOSTS.some((h) => host === h || host.endsWith("." + h))) {
     return "";
   }
@@ -42,7 +44,7 @@ function guardianPageKey(href) {
 // its own allowlist check, because the worker and the page scripts each have
 // their own copy of it.
 function guardianPageScopedHost(host, isAllowlisted) {
-  const h = String(host || "").toLowerCase();
+  const h = String(host || "").toLowerCase().replace(/\.$/, "");
   if (!h) return false;
   if (typeof isAllowlisted === "function" && isAllowlisted(h)) return true;
   return (

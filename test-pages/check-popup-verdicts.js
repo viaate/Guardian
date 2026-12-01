@@ -60,7 +60,7 @@ vm.runInContext(fs.readFileSync("data/strings.js", "utf8") +
 const EN = sctx.EN;
 const T = (k, v) => sctx.T(k, v);
 const KINDS = ["scam", "flagged", "ok", "partial", "careful", "signin", "remote",
-               "links", "lookalike", "quiet", "cant"];
+               "links", "lookalike", "quiet", "quiet_page", "cant"];
 
 // --- a stub DOM, just deep enough for popup.js ------------------------------
 // The element that last took keyboard focus, as document.activeElement would.
@@ -994,6 +994,85 @@ const DAY = 24 * HOUR;
     await p.settle();
     const shown = [p.els["quiet-note"], p.els["report-done"]].filter((e) => !e.hidden && e.textContent === want).length;
     expect(shown === 1, name + ": the message is shown once", name + ": the message is shown " + shown + " times");
+  }
+
+  // --- the rest of the one-page wording ------------------------------------
+  // The note said "this page of pastebin.com" while the button beside it said
+  // "Warn me on this website again" and the answer said "you said this website
+  // is fine".
+  console.log("one-page wording, buttons and answer");
+  {
+    const PASTE = "https://pastebin.com/raw/AbCd1234", PH = "pastebin.com";
+    const p = await openPopup({
+      url: PASTE, facts: facts("Hello"), analyze: { score: 9, isScam: true },
+      worker: { siteState: () => ({ state: "soft", scope: "page", host: PH }) }
+    });
+    expect(p.els["report-btn"].textContent === T("popup_quiet_undo_page") &&
+           p.els["silence-btn"].textContent === T("popup_silence_page"),
+      "the undo button and the silence link say 'this page'",
+      "button \"" + p.els["report-btn"].textContent + "\", link \"" + p.els["silence-btn"].textContent + "\"");
+    const a = await p.press();
+    expect(a.kind === "quiet_page", "the 'you said this is fine' answer says 'this page'",
+      "the quiet answer on one page was " + a.kind);
+    const q = await openPopup({
+      url: PAGE, facts: facts("Hello"), analyze: { score: 9, isScam: true },
+      worker: { siteState: () => ({ state: "soft", scope: "site", host: "shop-example.test" }) }
+    });
+    expect((await q.press()).kind === "quiet" && q.els["silence-btn"].textContent === T("popup_silence"),
+      "an ordinary site keeps the 'this website' wording", "an ordinary site lost its wording");
+  }
+
+  // --- a state answer overtaken by the person's own action -----------------
+  // Report pressed while the site-state answer was still on its way: that
+  // answer described the site BEFORE the report, and rendering it brought back
+  // "Stop the reminders" on a site the person had just reported.
+  console.log("a site-state answer overtaken by an action");
+  {
+    let release, asked = 0, reported = false;
+    const held = new Promise((r) => { release = r; });
+    const p = await openPopup({
+      url: PAGE,
+      worker: {
+        siteState: () => { asked++; return asked === 1 ? held : { state: reported ? "reported" : "soft", scope: "site", host: "shop-example.test" }; },
+        reportScam: () => { reported = true; return { ok: true, scope: "site" }; }
+      }
+    });
+    await p.els["report-btn"].click();
+    await p.settle();
+    release({ state: "soft", scope: "site", host: "shop-example.test" }); // the stale answer
+    await p.settle();
+    expect(p.els["silence-btn"].hidden && p.els["silence-confirm"].hidden && asked >= 2,
+      "a stale answer is read again, and no silence offer comes back after reporting",
+      "after reporting: silence offer " + (p.els["silence-btn"].hidden ? "hidden" : "SHOWN") + ", state asked " + asked + " times");
+  }
+
+  // --- a page that is never softened ----------------------------------------
+  // The tab still shows the full warning on a site the person softened: that
+  // only happens on a page asking for a password. Offering to silence it would
+  // change nothing, and "Done. Guardian will not warn you" would be untrue.
+  console.log("a page that is never softened");
+  for (const state of ["soft", "quiet"]) {
+    const p = await openPopup({
+      url: PAGE,
+      worker: {
+        siteState: () => ({ state, scope: "site", host: "shop-example.test" }),
+        tabStatus: () => ({ flagged: true, reason: "r", url: PAGE })
+      }
+    });
+    expect(p.els["silence-btn"].hidden && !p.els["quiet-note"].hidden &&
+           p.els["quiet-note"].textContent === T("popup_conclusive_here") &&
+           p.els["report-btn"].textContent === T("popup_quiet_undo"),
+      state + " site still showing the full warning: says why, offers no silencing, keeps the undo",
+      state + ": note \"" + p.els["quiet-note"].textContent + "\", silence " + (p.els["silence-btn"].hidden ? "hidden" : "shown"));
+  }
+
+  // --- a trailing dot is the same host -------------------------------------
+  console.log("a trailing dot");
+  {
+    const p = await openPopup({ url: "https://mail.google.com./mail/u/0/#inbox/FMfcgScam" });
+    expect(p.els["report-btn"].hidden && p.els["quiet-note"].textContent === T("popup_report_gmail"),
+      "mail.google.com. is Gmail: no report button, Gmail's own button suggested",
+      "a trailing-dot Gmail address offered Report");
   }
 
   console.log(fails === 0

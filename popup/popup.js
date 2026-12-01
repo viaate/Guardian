@@ -95,6 +95,8 @@ const ANSWER_STYLES = {
   remote: "answer-careful",
   links: "answer-careful",
   lookalike: "answer-careful",
+  // The same "you said this is fine" answer when that decision covered one page.
+  quiet_page: "answer-careful",
   quiet: "answer-careful",
   cant: "answer-careful"
 };
@@ -374,7 +376,8 @@ checkBtn.addEventListener("click", async () => {
     // verdict answers a question nobody asked. It only matters if Guardian
     // would otherwise warn - see verdict() below. A softened site (one
     // dismissal) counts as well as a fully quiet one.
-    const quietState = (await guardianSiteState(url)).state;
+    const quietSite = await guardianSiteState(url);
+    const quietState = quietSite.state;
     const quietHere = quietState === "soft" || quietState === "quiet";
 
     // Read the page DIRECTLY. This used to ask the page's content script and
@@ -401,7 +404,9 @@ checkBtn.addEventListener("click", async () => {
     const pwdHere = !!(direct && direct.pwd);
     const verdict = (kind, vars) =>
       showAnswer(
-        quietHere && WARNINGS.has(kind) && !(kind === "scam" && pwdHere) ? "quiet" : kind,
+        quietHere && WARNINGS.has(kind) && !(kind === "scam" && pwdHere)
+          ? (quietSite.scope === "page" ? "quiet_page" : "quiet")
+          : kind,
         vars
       );
 
@@ -506,6 +511,7 @@ reportBtn.addEventListener("click", async () => {
   reportBtn.textContent = guardianT("popup_working");
   try {
     await guardianDoReportAction();
+    guardianActionCount++;
   } catch (e) {
     reportBtn.disabled = false;
     reportBtn.textContent = label;
@@ -532,7 +538,7 @@ function guardianFocus(el) {
 // Gmail keeps every view after the "#", so it has no page of its own to
 // report: guardianPageKey gives "" for every Gmail address.
 function guardianIsGmail(host) {
-  const h = String(host || "").toLowerCase();
+  const h = String(host || "").toLowerCase().replace(/\.$/, "");
   return h === "mail.google.com" || h.endsWith(".mail.google.com");
 }
 
@@ -642,6 +648,7 @@ async function guardianDoReportAction() {
   );
   reportBtn.hidden = true;
   quietNote.hidden = true;
+  guardianHideSilence(); // a site just reported is not one to stop warning about
   reportDone.textContent = "";
   // On a big trusted site the worker keeps the report to this one page, and
   // the thank-you must say so: "Guardian will warn you about docs.google.com"
@@ -820,7 +827,30 @@ function guardianHideSilence() {
   silenceConfirm.hidden = true;
 }
 
+// Bumped when the person's own action (Report, undo, silence) has changed what
+// the worker would say. A site-state answer that was already on its way - say
+// the worker was waking up when the person pressed Report - describes the
+// site before that action: rendering it brought back "Stop the reminders" on a
+// site the person had just reported.
+let guardianActionCount = 0;
+
+// Whether this tab is showing Guardian's full warning right now (the worker's
+// flag, as renderTabFlag reads it).
+let guardianTabFlagged = false;
+
+// On a site the person softened or silenced, the page only shows the full
+// warning when it asks for a password - those are never softened. The popup
+// used to promise a small reminder there and offer to stop warnings, then say
+// "Done. Guardian will not warn you" while the full warning stayed up.
+function guardianApplyConclusive() {
+  if (!guardianTabFlagged || (siteState !== "soft" && siteState !== "quiet")) return;
+  guardianHideSilence();
+  quietNote.textContent = guardianT("popup_conclusive_here");
+  quietNote.hidden = false;
+}
+
 async function renderQuiet() {
+  const actionsBefore = guardianActionCount;
   quietNote.hidden = true;
   guardianHideSilence();
   const tab = await currentTab();
@@ -833,6 +863,7 @@ async function renderQuiet() {
     siteHost = "";
   }
   const st = await guardianSiteState(url ? url.href : "");
+  if (guardianActionCount !== actionsBefore) return renderQuiet();
   siteState = st.state;
   siteScope = st.scope;
   // The homepage of a trusted or shared host, or any Gmail view: no single
@@ -855,10 +886,12 @@ async function renderQuiet() {
     // Undo the dismissal, which is how this state was reached. Reporting it as
     // a scam is a different, stronger action, and it is what the button offers
     // once this site is back to normal.
-    reportBtn.textContent = guardianT("popup_quiet_undo");
+    reportBtn.textContent = guardianT(guardianScopedKey("popup_quiet_undo"));
+    silenceBtn.textContent = guardianT(guardianScopedKey("popup_silence"));
     // The worker refuses to silence a page that has no page key, so offering
     // it there would only end in "That did not work".
     if (siteState === "soft" && !noPage) silenceBtn.hidden = false;
+    guardianApplyConclusive();
   } else {
     reportBtn.textContent = guardianT("popup_report");
   }
@@ -928,6 +961,7 @@ silenceYes.addEventListener("click", async () => {
     guardianFocus(silenceNo);
     return;
   }
+  guardianActionCount++;
   guardianDropFlaggedAnswer();
   guardianHideSilence();
   // Re-read the state, so the main button becomes the undo that the message
@@ -976,6 +1010,8 @@ async function renderTabFlag() {
     if (r.url !== "" && guardianWithoutFragment(r.url) !== guardianWithoutFragment(tab.url)) {
       return;
     }
+    guardianTabFlagged = true;
+    guardianApplyConclusive();
     if (guardianPressed || guardianFlagWithdrawn) return;
     const reason = String(r.reason || "").slice(0, 400) || guardianT("reason_generic");
     guardianAnswerSignals = [];

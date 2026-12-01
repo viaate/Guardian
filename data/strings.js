@@ -207,6 +207,14 @@ const GUARDIAN_STRINGS = {
     // Report pressed on the home page of a website that is reported one page
     // at a time.
     popup_report_homepage: "Open the exact page you are worried about, then press Report. On {host}, Guardian reports single pages, not the home page.",
+    popup_quiet_undo_page: "Warn me on this page again",
+    popup_silence_page: "Stop the reminders on this page",
+    answer_quiet_page_main: "You told Guardian this page is all right",
+    answer_quiet_page_sub: "Guardian did find something here, but it is staying quiet because you said this page is fine. If you have changed your mind, press \"Warn me on this page again\" just below.",
+    // A page Guardian never softens (it asks for a password) still shows the
+    // full warning after a dismissal. Offering to silence it would change
+    // nothing, and "Done. Guardian will not warn you" would be untrue.
+    popup_conclusive_here: "This page asks for a password, so Guardian keeps showing the full warning here even though you said this website is fine.",
     // Email scam patterns added in 1.2.0.
     reason_advanceFee: "This asks you to pay a fee before you can get money or a prize. Real winnings and inheritances never work like that.",
     reason_secrecy: "This asks you to keep it secret from your family. Scammers do that so no one can warn you.",
@@ -217,6 +225,8 @@ const GUARDIAN_STRINGS = {
     signal_familyEmergency: "It says a relative is in trouble and needs money",
     signal_benefitsAsk: "It asks for your Medicare or Social Security number",
     reason_remoteAccess: "This asks you to let someone control your computer. Real companies never ask for that by email.",
+    reason_virusEmail: "This email says your computer has a virus. Real companies never email you about a virus and then ask you to pay, call, or let them control your computer.",
+    signal_removalFee: "It asks you to pay to have a virus removed",
     signal_remoteAccess: "It asks you to let someone control your computer",
     // Gmail keeps every view after the "#", so "report this page" there would
     // report the whole mailbox. Point to Gmail's own button instead.
@@ -225,8 +235,6 @@ const GUARDIAN_STRINGS = {
 
   es: {
     // Razones en lenguaje sencillo
-    reason_virusEmail: "This email says your computer has a virus. Real companies never email you about a virus and then ask you to pay, call, or let them control your computer.",
-    signal_removalFee: "It asks you to pay to have a virus removed",
     reason_techSupport: "Esta página finge ser un aviso de virus. Las empresas de verdad nunca muestran un número de teléfono así.",
     reason_threats: "Esta página usa amenazas para asustarlo. Las agencias del gobierno nunca amenazan así por internet.",
     reason_credentials: "Esta página lo está apurando para que escriba su contraseña o sus datos personales.",
@@ -392,6 +400,11 @@ const GUARDIAN_STRINGS = {
     popup_quiet_here_page: "Usted le dijo a Guardian que esta página de {host} está bien, así que no le avisa aquí.",
     popup_quiet_undone_page: "Listo. Guardian volverá a revisar esta página de {host} normalmente.",
     popup_report_homepage: "Abra la página exacta que le preocupa y luego presione Reportar. En {host}, Guardian reporta páginas individuales, no la página principal.",
+    popup_quiet_undo_page: "Volver a avisarme en esta página",
+    popup_silence_page: "Dejar de mostrar recordatorios en esta página",
+    answer_quiet_page_main: "Usted le dijo a Guardian que esta página está bien",
+    answer_quiet_page_sub: "Guardian sí encontró algo aquí, pero no avisa porque usted dijo que esta página está bien. Si cambió de opinión, pulse «Volver a avisarme en esta página» justo abajo.",
+    popup_conclusive_here: "Esta página pide una contraseña, así que Guardian sigue mostrando la advertencia completa aquí, aunque usted dijo que este sitio está bien.",
     reason_advanceFee: "Le piden pagar una tarifa antes de recibir dinero o un premio. Los premios y las herencias reales nunca funcionan así.",
     reason_secrecy: "Le piden que no le cuente a su familia. Los estafadores hacen eso para que nadie pueda advertirle.",
     reason_familyEmergency: "Dice que un familiar está en problemas y necesita dinero rápido. Antes de hacer nada, llámelo a él o a otro familiar a un número que usted ya conozca.",
@@ -401,6 +414,8 @@ const GUARDIAN_STRINGS = {
     signal_familyEmergency: "Dice que un familiar está en problemas y necesita dinero",
     signal_benefitsAsk: "Pide su número de Medicare o del Seguro Social",
     reason_remoteAccess: "Le piden que deje que alguien controle su computadora. Las empresas reales nunca piden eso por correo electrónico.",
+    reason_virusEmail: "Este correo dice que su computadora tiene un virus. Las empresas reales nunca le escriben sobre un virus para pedirle que pague, llame o deje que controlen su computadora.",
+    signal_removalFee: "Le pide pagar para eliminar un virus",
     signal_remoteAccess: "Le pide que deje que alguien controle su computadora",
     popup_report_gmail: "Para reportar un correo de estafa, ábralo, haga clic en los tres puntos junto a Responder y elija la opción para denunciar phishing."
   },
@@ -414,8 +429,6 @@ const GUARDIAN_STRINGS = {
 
   de: {
     reason_techSupport: "Diese Seite gibt sich als Viruswarnung aus. Echte Firmen zeigen niemals eine Telefonnummer wie diese.",
-    reason_virusEmail: "Este correo dice que su computadora tiene un virus. Las empresas reales nunca le escriben sobre un virus para pedirle que pague, llame o deje que controlen su computadora.",
-    signal_removalFee: "Le pide pagar para eliminar un virus",
     reason_credentials: "Diese Seite will Sie drängen, Ihr Passwort oder persönliche Daten einzugeben.",
     reason_giftCardAsk: "Hier sollen Sie Geschenkkarten kaufen und die Codes weitergeben. Das ist immer Betrug, egal wer danach fragt.",
     reason_generic: "Diese Seite sieht nach Betrug aus.",

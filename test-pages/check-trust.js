@@ -160,6 +160,8 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
       ["https://docs.google.com/?", ""],
       ["https://docs.google.com/?q=1", "https://docs.google.com?q=1"],
       ["https://mail.google.com/mail/u/0/#inbox/FMfcgzScam", ""],
+      // A trailing dot is the same host: it must not take Gmail out of the rule.
+      ["https://mail.google.com./mail/u/0/#inbox/FMfcgzScam", ""],
       ["mailto:someone@example.com", ""],
       ["not a url", ""]
     ];
@@ -168,7 +170,8 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
       ? ok("page keys (shared): origin lowercased, path kept, query verbatim, no fragment, no homepage, no Gmail")
       : bad("page keys wrong: " + wrong.map(([i, w]) => i + " -> " + k(i) + " (want " + w + ")").join("; "));
     ctx.bgPageScopedHost("storage.googleapis.com") && ctx.bgPageScopedHost("docs.google.com") &&
-    ctx.bgPageScopedHost("mail.google.com") && !ctx.bgPageScopedHost("shop.example")
+    ctx.bgPageScopedHost("mail.google.com") && ctx.bgPageScopedHost("docs.google.com.") &&
+    !ctx.bgPageScopedHost("shop.example")
       ? ok("the worker's page-scoped hosts come from the shared rule")
       : bad("bgPageScopedHost disagrees with the shared rule");
   }
