@@ -417,7 +417,11 @@ const GUARDIAN_SIGNAL_KEYS = {
   giftCardAsk: "signal_giftcard",
   renewalScam: "signal_bill",
   cryptoSeed: "signal_crypto",
-  urgency: "signal_urgency"
+  urgency: "signal_urgency",
+  advanceFee: "signal_advanceFee",
+  secrecy: "signal_secrecy",
+  familyEmergency: "signal_familyEmergency",
+  benefitsAsk: "signal_benefitsAsk"
 };
 
 // What is actually wrong with this ADDRESS, in plain language. Everything here
