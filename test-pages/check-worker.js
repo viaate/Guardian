@@ -20,7 +20,10 @@ const lib=["data/strings.js","data/allowlist.js","data/ad-networks.js"]
 // the worker's importScripts is replaced by concatenating those files instead
 const bg=fs.readFileSync("background.js","utf8").replace(/^importScripts\([^)]*\);/m,"");
 
-function worker(fetchImpl, seed){
+// key: a stand-in URLhaus Auth-Key, as the packager would write it into the
+// packaged data/feed-config.js. Without one the worker makes no URLhaus
+// request at all.
+function worker(fetchImpl, seed, key){
   const store=Object.assign({},seed||{});
   const ctx={console,URL,setTimeout,clearTimeout,setInterval,clearInterval,fetch:fetchImpl,structuredClone};
   ctx.chrome={
@@ -35,7 +38,8 @@ function worker(fetchImpl, seed){
     notifications:{create(){}}
   };
   vm.createContext(ctx);
-  vm.runInContext(lib+"\n"+bg,ctx,{filename:"bg.js"});
+  vm.runInContext(lib+"\nconst GUARDIAN_URLHAUS_AUTH_KEY="+JSON.stringify(key||"")+";\n"+bg,
+    ctx,{filename:"bg.js"});
   return {ctx,store};
 }
 
@@ -56,7 +60,7 @@ function worker(fetchImpl, seed){
   const {ctx,store}=worker(async(u)=>{
     if(u.includes("urlhaus")) throw new Error("simulated outage");
     return {ok:true,text:async()=>"https://phish-one.example/a\n"};
-  },seed);
+  },seed,"test-key-0123456789");
   await ctx.refreshBlocklist();
   const all=new Set();
   for(const k of Object.keys(store.feedCache||{}))
@@ -65,20 +69,32 @@ function worker(fetchImpl, seed){
                                  :bad("the down feed's entries were discarded");
   all.has("phish-one.example")?ok("the working feed's new entries were taken")
                               :bad("the working feed was not ingested");
-  Object.values(store.blocklistStatus||{}).some(v=>v.ok===false&&v.error)
-    ?ok("the failure is recorded with a reason"):bad("no failure status recorded");
+  // Status is keyed by feed id since 1.2.0, with a state instead of the old
+  // ok:true/false, which could not tell "down for an hour, still in use" from
+  // "too old to use".
+  const st=(store.blocklistStatus||{}).urlhaus||{};
+  st.state==="stale"&&st.error
+    ?ok("the failure is recorded with a reason"):bad("no failure status recorded: "+JSON.stringify(st));
 
-  // --- 3. the person's own report beats the trusted list -------------------
+  // --- 3. the person's own report beats the trusted list, page by page -----
   const w2=worker(async()=>({ok:true,text:async()=>""}),
     {guardianUserBlocklist:["example-bank.com"]});
   const src1=await w2.ctx.blockSource("https://login.example-bank.com/x","");
   src1==="you"?ok("a reported host covers its subdomains")
               :bad("subdomain of a reported host not blocked: "+src1);
+  // This used to expect a bare "google.com" entry to block google.com
+  // outright. That is the false positive the 1.2.0 review found: reporting one
+  // phishing Google Form put a warning on every Google Doc. On a trusted host
+  // the report still beats the trusted list, but only for the exact page.
+  const form="https://docs.google.com/forms/d/e/1FAIpQLSc-phish/viewform";
   const w3=worker(async()=>({ok:true,text:async()=>""}),
-    {guardianUserBlocklist:["google.com"]});
-  const src2=await w3.ctx.blockSource("https://google.com/","");
-  src2==="you"?ok("reporting a trusted site now takes effect")
-              :bad("reporting a trusted site still does nothing");
+    {guardianUserBlocklist:[form,"google.com"]});
+  const src2=await w3.ctx.blockSource(form,"");
+  src2==="you"?ok("reporting a page on a trusted site takes effect")
+              :bad("reporting a page on a trusted site does nothing: "+src2);
+  const src3=await w3.ctx.blockSource("https://docs.google.com/document/d/abc/edit","");
+  src3===""?ok("...and does not spread to the rest of that trusted site")
+           :bad("a trusted-site report spread to a neighbouring page: "+src3);
 
   // --- 4. simultaneous detections must not overwrite each other ------------
   const w4=worker(async()=>({ok:true,text:async()=>""}));

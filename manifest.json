@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Guardian",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Protects against scam websites and scam emails with clear warnings. Free, and everything runs on your own computer.",
   "permissions": [
     "storage",
@@ -11,9 +11,8 @@
     "scripting"
   ],
   "host_permissions": [
-    "https://openphish.com/*",
     "https://raw.githubusercontent.com/*",
-    "https://urlhaus.abuse.ch/*"
+    "https://urlhaus-api.abuse.ch/*"
   ],
   "background": {
     "service_worker": "background.js"

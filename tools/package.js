@@ -6,13 +6,43 @@
 // validates it against its own manifest before declaring success: an earlier
 // hand-built package silently omitted background.js and looked perfectly fine
 // in a file listing while being a dead extension.
+//
+// The URLhaus malware list needs a free abuse.ch Auth-Key. Put it in
+// feed-key.txt at the top of the repository (ignored by git), or in the
+// GUARDIAN_URLHAUS_KEY environment variable. It is written into the PACKAGED
+// copy of data/feed-config.js only, never into the repository, and never
+// printed. Without it the package works, minus the malware list, and says so.
+//
+// GUARDIAN_PACKAGE_OUT=<folder> builds somewhere other than the Desktop
+// (used to try the packager without touching it).
 const fs = require("fs");
 const path = require("path");
 const cp = require("child_process");
 
 const ROOT = path.resolve(__dirname, "..");
-const OUT = path.join(require("os").homedir(), "Desktop", "Guardian-v" +
-  JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8")).version);
+const OUT = process.env.GUARDIAN_PACKAGE_OUT
+  ? path.resolve(process.env.GUARDIAN_PACKAGE_OUT)
+  : path.join(require("os").homedir(), "Desktop", "Guardian-v" +
+    JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8")).version);
+
+// Where the key comes from, if anywhere. The key itself is never printed: the
+// build log ends up pasted into chats and issues.
+const FEED_CONFIG = "data/feed-config.js";
+const EMPTY_KEY_LINE = /const GUARDIAN_URLHAUS_AUTH_KEY = "";/;
+function readFeedKey() {
+  const env = (process.env.GUARDIAN_URLHAUS_KEY || "").trim();
+  if (env) return { key: env, from: "the GUARDIAN_URLHAUS_KEY environment variable" };
+  const p = path.join(ROOT, "feed-key.txt");
+  if (fs.existsSync(p)) {
+    const first = fs.readFileSync(p, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/)[0];
+    return { key: first.trim(), from: "feed-key.txt" };
+  }
+  return { key: "", from: "" };
+}
+const feedKey = readFeedKey();
+// The same rule the worker applies: a plain token, because it is pasted into a
+// URL path. The worker would ignore anything else, silently.
+const feedKeyValid = /^[A-Za-z0-9_-]{8,200}$/.test(feedKey.key);
 
 const KEEP_DIRS = ["data", "content", "popup", "banner", "icons"];
 const KEEP_FILES = ["manifest.json", "background.js", "README.md", "SECURITY.md", "SETUP.md"];
@@ -68,6 +98,16 @@ const note = [
   "test-pages/neutralizer-selftest.html is the browser half: open it and the",
   "title should read PASS.",
   "",
+  "## Scam lists",
+  "",
+  feedKey.key && feedKeyValid
+    ? "The malware list (URLhaus) is switched on in this package: data/feed-config.js\n" +
+      "holds an abuse.ch Auth-Key. Share this package only with people you would\n" +
+      "give that key to."
+    : "The malware list (URLhaus) is NOT switched on in this package: it needs a\n" +
+      "free abuse.ch Auth-Key, and none was supplied when it was built. The\n" +
+      "phishing list works without one.",
+  "",
   "## Deliberately not included",
   "",
   "README.md and SETUP.md mention some of these. They are in the source",
@@ -96,6 +136,37 @@ for (const k of Object.keys(man.icons || {})) need.push(man.icons[k]);
 for (const k of Object.keys((man.action || {}).default_icon || {})) need.push(man.action.default_icon[k]);
 for (const r of man.web_accessible_resources || []) need.push(...(r.resources || []));
 for (const f of need) if (!fs.existsSync(path.join(OUT, f))) bad("manifest needs " + f);
+
+// --- the URLhaus key: into the PACKAGE only ---------------------------------
+// The repository copy must stay empty. A key committed there is a key anyone
+// who can read the code can use, and abuse.ch revokes keys that are abused.
+if (tracked.includes("feed-key.txt")) bad("feed-key.txt is committed: remove it from git");
+const repoCfg = path.join(ROOT, FEED_CONFIG);
+if (fs.existsSync(repoCfg) && !EMPTY_KEY_LINE.test(fs.readFileSync(repoCfg, "utf8"))) {
+  bad(FEED_CONFIG + " in the repository must hold an empty key; put the key in feed-key.txt");
+}
+let malwareListOn = false;
+const pkgCfg = path.join(OUT, FEED_CONFIG);
+if (!fs.existsSync(pkgCfg)) {
+  bad("the package has no " + FEED_CONFIG + " (is it committed?)");
+} else if (feedKey.key) {
+  if (!feedKeyValid) {
+    bad("the URLhaus key from " + feedKey.from + " is not a plain token (letters, digits, - and _)");
+  } else {
+    const src = fs.readFileSync(pkgCfg, "utf8");
+    if (!EMPTY_KEY_LINE.test(src)) {
+      bad("could not find the empty key line in the packaged " + FEED_CONFIG);
+    } else {
+      fs.writeFileSync(pkgCfg, src.replace(EMPTY_KEY_LINE,
+        () => "const GUARDIAN_URLHAUS_AUTH_KEY = " + JSON.stringify(feedKey.key) + ";"));
+      malwareListOn = fs.readFileSync(pkgCfg, "utf8").includes(JSON.stringify(feedKey.key));
+      if (!malwareListOn) bad("the key did not reach the packaged " + FEED_CONFIG);
+    }
+  }
+}
+console.log(malwareListOn
+  ? "malware list (URLhaus): ENABLED in this package (key from " + feedKey.from + ")"
+  : "malware list (URLhaus): NOT enabled - put the free abuse.ch Auth-Key in feed-key.txt to switch it on");
 
 const bg = fs.readFileSync(path.join(OUT, "background.js"), "utf8");
 const imp = bg.match(/importScripts\(([^)]*)\)/);
