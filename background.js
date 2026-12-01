@@ -1032,7 +1032,20 @@ async function reportScam(hostname, url) {
   // one for this page only) and, on an ordinary host, the legacy trusted
   // entry for it.
   const counts = store.guardianDismissals || {};
-  if (bgDropDismissals(counts, dscope)) write.guardianDismissals = counts;
+  let dropped = bgDropDismissals(counts, dscope);
+  // ...and, for a whole-site report, what was said about its subdomains: a
+  // softening of login.example.com left in place gave the person's own report
+  // of example.com only the small reminder there.
+  if (!dscope.pageScoped) {
+    for (const k of Object.keys(counts)) {
+      const d = bgNormEntry(k);
+      if (!d.includes("://") && d.endsWith("." + entry)) {
+        delete counts[k];
+        dropped = true;
+      }
+    }
+  }
+  if (dropped) write.guardianDismissals = counts;
 
   const ua = store.guardianUserAllowlist || [];
   const keep = ua.filter((d) => !bgLegacyTrustApplies(d, dscope));
@@ -1218,12 +1231,18 @@ function clearTabFlag(tabId) {
 // the popup is open, and a decision about one page used to clear the mark of
 // whatever page the tab showed by then. Returns the flag it cleared, if any.
 async function bgClearFlagFor(tabId, url) {
+  const flag = await bgFlagAbout(tabId, url);
+  if (flag) clearTabFlag(tabId);
+  return flag;
+}
+
+// This tab's flag, if it is about the page `url` names.
+async function bgFlagAbout(tabId, url) {
   if (!Number.isInteger(tabId)) return null;
   const flag = await tabFlagFor(tabId);
   if (!flag) return null;
   const same = (a) => bgWithoutFragment(bgBareUrl(a));
   if (flag.url && url && same(flag.url) !== same(url)) return null;
-  clearTabFlag(tabId);
   return flag;
 }
 
@@ -1262,11 +1281,23 @@ async function tabFlagFor(tabId) {
 // The answer comes from Guardian's own content script; a web page cannot
 // send it.
 function bgAskStillHere(tabId, frameId, documentId) {
-  const opts = { frameId };
+  return bgAskDocument(tabId, frameId, documentId, { type: "guardianStillHere" });
+}
+
+// One question to one warned document. A scam page can freeze its own main
+// thread (a browser-locker loop), and the content script shares it, so the
+// answer may never come; the popup asks this while it waits to show the red
+// "Guardian warned you about this page", and must not wait forever.
+// No answer in time counts as no answer.
+const GUARDIAN_PAGE_ANSWER_MS = 500;
+function bgAskDocument(tabId, frameId, documentId, msg, waitMs) {
+  const opts = { frameId: Number.isInteger(frameId) ? frameId : 0 };
   if (documentId) opts.documentId = documentId;
-  return Promise.resolve()
-    .then(() => chrome.tabs.sendMessage(tabId, { type: "guardianStillHere" }, opts))
+  const ask = Promise.resolve()
+    .then(() => chrome.tabs.sendMessage(tabId, msg, opts))
     .catch(() => null);
+  if (!waitMs) return ask;
+  return Promise.race([ask, new Promise((r) => setTimeout(() => r(null), waitMs))]);
 }
 
 function bgProbeTabFlag(tabId, flag) {
@@ -1629,17 +1660,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // turns into the small reminder now, not on the next visit: the popup said
   // "a small reminder", and a full warning left on screen while the reopened
   // popup described the site as softened contradicted it.
+  //
+  // The red mark goes only once the page says it has stepped down. A page
+  // that now asks for a password is never softened, so it keeps its full
+  // warning, and the popup must say so rather than "a small reminder"
+  // (stillWarned); a page that does not answer keeps its mark too.
   if (msg.type === "softenSite") {
     (async () => {
       const r = await softenSite(msg.hostname, msg.url);
       if (r && r.ok) {
-        const flag = await bgClearFlagFor(msg.tabId, msg.url);
+        const flag = await bgFlagAbout(msg.tabId, msg.url);
         if (flag) {
-          const opts = { frameId: Number.isInteger(flag.frameId) ? flag.frameId : 0 };
-          if (flag.documentId) opts.documentId = flag.documentId;
-          await Promise.resolve()
-            .then(() => chrome.tabs.sendMessage(msg.tabId, { type: "guardianSoftened" }, opts))
-            .catch(() => {});
+          const reply = await bgAskDocument(
+            msg.tabId,
+            flag.frameId,
+            flag.documentId,
+            { type: "guardianSoftened" },
+            GUARDIAN_PAGE_ANSWER_MS
+          );
+          if (reply && reply.softened === true) clearTabFlag(msg.tabId);
+          else r.stillWarned = true;
         }
       }
       sendResponse(r);
@@ -1667,10 +1707,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (!flag) return sendResponse({ flagged: false, reason: "", url: "" });
       let softenable = flag.softenable === true;
       if (softenable) {
-        const reply = await bgAskStillHere(
+        const reply = await bgAskDocument(
           msg.tabId,
-          Number.isInteger(flag.frameId) ? flag.frameId : 0,
-          flag.documentId
+          flag.frameId,
+          flag.documentId,
+          { type: "guardianStillHere" },
+          GUARDIAN_PAGE_ANSWER_MS
         );
         softenable = !!(reply && reply.flagged === true && reply.conclusive === false);
       }

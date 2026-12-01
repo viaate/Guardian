@@ -829,6 +829,27 @@ const types = (w) => w.sent.map((m) => m && m.type);
     }
   }
 
+  // --- 12b. the person's own report is never softened from the popup --------
+  // A page the person reported could rewrite its own address, so the popup no
+  // longer recognised it as reported, and be offered "This page is not a
+  // scam". Judged from the warning on screen instead.
+  for (const [source, want] of [["you", true], ["feed", false]]) {
+    const w = world({ hostname: "listed-site.test", text: "Tomatoes grow best in full sun.",
+      checkUrl: { blocked: true, source } });
+    await settle();
+    const det = w.sent.filter((m) => m && m.type === "scamDetected").pop() || {};
+    let still = null, soft = null;
+    for (const fn of w.onMessage) fn({ type: "guardianStillHere" }, {}, (r) => { still = still || r; });
+    for (const fn of w.onMessage) fn({ type: "guardianSoftened" }, {}, (r) => { soft = soft || r; });
+    await settle();
+    check(det.conclusive === want && still && still.conclusive === want &&
+        soft && soft.softened === !want && (w.banners().length === 1) === want,
+      (source === "you" ? "a page the person reported" : "a feed-listed page") +
+        (want ? " is never softenable, and refuses to step down" : " is softenable, and steps down"),
+      source + ": detected " + JSON.stringify(det.conclusive) + ", still " + JSON.stringify(still) +
+        ", softened " + JSON.stringify(soft) + ", banners " + w.banners().length);
+  }
+
   // --- 13. an email warning that goes missing comes back ---------------------
   // The "already flagged" mark on Gmail's element used to be checked first,
   // so a warning that was removed never came back, even when a fresh scan of

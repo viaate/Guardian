@@ -175,10 +175,13 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
       ? ok("page keys (shared): origin lowercased, path kept, query verbatim, no fragment, no homepage, no Gmail")
       : bad("page keys wrong: " + wrong.map(([i, w]) => i + " -> " + k(i) + " (want " + w + ")").join("; "));
     // The core key drops only what never names a page: share and campaign
-    // tags, Google Forms pre-fills, a signed link's credentials, and any value
-    // that is an email address. A query that names the page stays: a first
-    // version decided by the number of path segments, and one report of a
-    // Microsoft Form (ResponsePage.aspx?id=...) became a report of every one.
+    // tags, Google Forms pre-fills, a signed link's credentials, and the
+    // parameters that carry the visitor's own email, by name. A query that
+    // names the page stays. A first version decided by the number of path
+    // segments, and one report of a Microsoft Form (ResponsePage.aspx?id=...)
+    // became a report of every one; a second dropped any email-valued
+    // parameter, and on PayPal donate, Calendar and Teams links that address
+    // is the page.
     const core = ctx.guardianPageKeyCore;
     const coreCases = [
       ["https://docs.google.com/forms/d/e/X/viewform?usp=sf_link&entry.123=Bob&emailAddress=me%40example.com",
@@ -193,15 +196,22 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
       ["https://www.google.com/url?q=https://evil.example", "https://www.google.com/url?q=https://evil.example"],
       ["https://www.mediafire.com/?k3j2h1x9q", "https://www.mediafire.com?k3j2h1x9q"],
       ["https://docs.google.com/forms/d/e/X/viewform", "https://docs.google.com/forms/d/e/X/viewform"],
-      ["https://www.google.com/?usp=sharing", ""],
+      ["https://www.paypal.com/donate?business=relief%40example.org&currency_code=USD",
+        "https://www.paypal.com/donate?business=relief%40example.org&currency_code=USD"],
+      ["https://calendar.google.com/calendar/u/0/r?cid=parish%40group.calendar.google.com",
+        "https://calendar.google.com/calendar/u/0/r?cid=parish%40group.calendar.google.com"],
+      ["https://teams.microsoft.com/l/chat/0/0?users=pat%40example.org",
+        "https://teams.microsoft.com/l/chat/0/0?users=pat%40example.org"],
+      // A homepage with nothing but a share tag keeps its full key, as before.
+      ["https://www.google.com/?usp=sharing", "https://www.google.com?usp=sharing"],
       ["https://docs.google.com/", ""]
     ];
     const coreWrong = coreCases.filter(([i, want]) => core(i) !== want);
     coreWrong.length === 0 &&
     JSON.stringify(ctx.guardianPageKeysFor("https://docs.google.com/forms/d/e/X/viewform?usp=sf")) ===
       JSON.stringify(["https://docs.google.com/forms/d/e/X/viewform?usp=sf", "https://docs.google.com/forms/d/e/X/viewform"]) &&
-    ctx.guardianPageKeysFor("https://www.google.com/?usp=sharing").length === 0
-      ? ok("core keys drop only share tags, pre-fills, signatures and email addresses")
+    ctx.guardianPageKeysFor("https://www.google.com/?usp=sharing").length === 1
+      ? ok("core keys drop only share tags, pre-fills, signatures and the visitor's own email")
       : bad("core keys wrong: " + coreWrong.map(([i, w]) => i + " -> " + core(i) + " (want " + w + ")").join("; "));
     ctx.bgPageScopedHost("storage.googleapis.com") && ctx.bgPageScopedHost("docs.google.com") &&
     ctx.bgPageScopedHost("mail.google.com") && ctx.bgPageScopedHost("docs.google.com.") &&
@@ -261,6 +271,22 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
     (await ms.check("https://forms.office.com/Pages/ResponsePage.aspx?id=SCHOOL")) === ""
       ? ok("reporting one Microsoft Form stores that form and warns on no other")
       : bad("a Microsoft Form report: " + JSON.stringify(ms.store.guardianUserBlocklist));
+    const pp = makeWorker();
+    await pp.send({ type: "reportScam", hostname: "www.paypal.com",
+      url: "https://www.paypal.com/donate?business=fake-relief%40example.net" }, POPUP);
+    (await pp.check("https://www.paypal.com/donate?business=fake-relief%40example.net")) === "you" &&
+    (await pp.check("https://www.paypal.com/donate?business=real-charity%40example.org")) === ""
+      ? ok("reporting one fake PayPal donate page warns on no real charity's")
+      : bad("a PayPal donate report: " + JSON.stringify(pp.store.guardianUserBlocklist));
+    // A trusted homepage reached with only a tracking tag can still be reported,
+    // as in 1.2.0, and that report is about that exact address.
+    const tag = makeWorker();
+    const TAGGED = "https://free-grant.wordpress.com/?utm_source=sms&utm_campaign=grant";
+    const tr = await tag.send({ type: "reportScam", hostname: "free-grant.wordpress.com", url: TAGGED }, POPUP);
+    tr.ok === true && (await tag.check(TAGGED)) === "you" &&
+    (await tag.check("https://free-grant.wordpress.com/")) === ""
+      ? ok("a homepage reached with only a tracking tag can still be reported, exactly")
+      : bad("tagged homepage report: " + JSON.stringify(tr));
     (await w.check("https://docs.google.com/")) === "" && (await w.check("https://github.com/")) === ""
       ? ok("a trusted homepage in a feed is never blocked")
       : bad("a trusted homepage was blocked");
@@ -372,6 +398,13 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
       JSON.stringify({ "silenced.reported.example": 2, "other.example": 1 })
       ? ok("an upgrade drops level-1 softenings on what the person reported, and nothing else")
       : bad("after the upgrade tidy-up: " + JSON.stringify(w.store.guardianDismissals));
+
+    const sub = makeWorker({ seed: { guardianDismissals: { "login.prize.example": 1, "prize.example.net": 1 } } });
+    await sub.send({ type: "reportScam", hostname: "prize.example", url: "https://prize.example/claim" }, POPUP);
+    JSON.stringify(sub.store.guardianDismissals) === JSON.stringify({ "prize.example.net": 1 }) &&
+    (await sub.send({ type: "siteState", url: "https://login.prize.example/" }, POPUP)).state === "reported"
+      ? ok("reporting a site takes back what was said about its subdomains, and nothing else")
+      : bad("after reporting the site: " + JSON.stringify(sub.store.guardianDismissals));
   }
 
   // --- 4. soft / quiet, and who may change them -------------------------------
@@ -869,11 +902,31 @@ const NEIGHBOUR = "https://docs.google.com/forms/d/e/1FAIpQLSc-honest/viewform";
       : bad("a decision about another page cleared the tab's flag");
 
     const other = "https://other.example/page";
-    await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x" }, page(other, 63));
+    let steps = true;
+    w.setProbe(async (tabId, msg) =>
+      msg.type === "guardianSoftened" ? { softened: steps }
+        : msg.type === "guardianStillHere" ? { flagged: true, href: other, conclusive: false } : undefined);
+    await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x", conclusive: false }, page(other, 63));
     const so = await w.send({ type: "softenSite", hostname: "other.example", url: other, tabId: 63 }, POPUP);
-    so.ok === true && (await w.flagOf(63)).flagged === false
-      ? ok("\"not a scam\" in the popup with a tabId clears that tab's flag")
+    so.ok === true && !so.stillWarned && (await w.flagOf(63)).flagged === false
+      ? ok("\"not a scam\" in the popup clears the tab's flag once the page has stepped down")
       : bad("softenSite tab flag: " + JSON.stringify(so));
+    steps = false; // the page now asks for a password, and refuses
+    await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x", conclusive: false }, page(other, 65));
+    const so2 = await w.send({ type: "softenSite", hostname: "other.example", url: other, tabId: 65 }, POPUP);
+    so2.ok === true && so2.stillWarned === true && (await w.flagOf(65)).flagged === true
+      ? ok("...and keeps it, saying so, when the page refuses to step down")
+      : bad("refused softening: " + JSON.stringify(so2));
+
+    // A page that has frozen its own thread never answers; the popup's
+    // question about the tab must still be answered, from the worker's note.
+    w.setProbe(async (tabId, msg) => (msg.type === "guardianStillHere" ? new Promise(() => {}) : undefined));
+    await w.send({ type: "scamDetected", source: "website", reason: "frozen", label: "x", conclusive: false }, page(other, 66));
+    const t0 = Date.now();
+    const fz = await w.flagOf(66);
+    fz.flagged === true && fz.reason === "frozen" && fz.softenable === false && Date.now() - t0 < 1500
+      ? ok("a frozen page still gets its red answer in the popup, promptly, with no softening offered")
+      : bad("frozen page: " + JSON.stringify(fz) + " after " + (Date.now() - t0) + " ms");
 
     const gcs = "https://storage.googleapis.com/";
     await w.send({ type: "scamDetected", source: "website", reason: "r", label: "x" }, page(gcs, 62));

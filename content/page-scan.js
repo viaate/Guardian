@@ -370,6 +370,15 @@
     return findLoginInputs().password;
   }
 
+  // Never offered "This website is not a scam" in the popup, and never
+  // stepped down by it: a page asking for a password, and a page the person
+  // reported themselves (they withdraw that report instead, from the popup).
+  // Judged from the warning on screen, so a reported page that rewrites its
+  // own address is still the reported page.
+  function guardianNeverSoften(opts) {
+    return guardianConclusive() || !!(opts && opts.listed && opts.self);
+  }
+
   // The concrete findings behind this warning: what is wrong with the
   // address, plus what this page is actually doing. Kept to four so it stays
   // readable. Works even when the on-device model is what raised the alarm,
@@ -524,7 +533,7 @@
           label: hostname || "local file",
           reason,
           credential: hasEscalationCredential(),
-          conclusive: guardianConclusive()
+          conclusive: guardianNeverSoften(opts)
         });
       }
       return;
@@ -564,8 +573,9 @@
       // never softened (guardianConclusive); a listed page can be, since
       // feeds have false positives too and a warning nobody can answer
       // teaches people to remove the extension. The worker asks again when
-      // the popup opens, since a password box can appear later.
-      conclusive: guardianConclusive()
+      // the popup opens, since a password box can appear later. The person's
+      // own report is never softened (guardianNeverSoften).
+      conclusive: guardianNeverSoften(opts)
     });
   }
 
@@ -590,7 +600,7 @@
     // outlive the first, and the review asked that the second leave it alone
     // too, since a lasting "this is fine" is said in the popup.
     if (msg && msg.type === "guardianStillHere") {
-      sendResponse({ flagged, href: location.href, conclusive: guardianConclusive() });
+      sendResponse({ flagged, href: location.href, conclusive: guardianNeverSoften(bannerOpts) });
       return;
     }
     // The person chose "This website is not a scam" in the popup for this
@@ -598,7 +608,11 @@
     // as the popup said it would, instead of on the next visit. Not on a page
     // asking for a password, which is never softened.
     if (msg && msg.type === "guardianSoftened") {
-      if (flagged && !guardianConclusive()) {
+      if (!flagged || guardianNeverSoften(bannerOpts)) {
+        sendResponse({ softened: false });
+        return;
+      }
+      {
         if (bannerEl) {
           bannerEl.__guardianDismissed = true; // so the restore watcher leaves it
           if (isShowing(bannerEl)) {
@@ -614,6 +628,7 @@
         removeCaution();
         showCaution("caution_dismissed", true);
       }
+      sendResponse({ softened: true });
       return;
     }
     if (trusted) {

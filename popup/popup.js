@@ -1008,6 +1008,7 @@ silenceYes.addEventListener("click", async () => {
   const soften = guardianDecision === "soften";
   silenceYes.disabled = true;
   silenceNo.disabled = true;
+  let stillWarned = false;
   try {
     const tab = await currentTab();
     // The page this popup named. If the tab has moved on since, nothing is
@@ -1018,14 +1019,17 @@ silenceYes.addEventListener("click", async () => {
     }
     // The url, because on a trusted or shared host the decision is kept to
     // this one page; the tabId, so the worker clears this tab's red flag.
-    guardianRequireOk(
-      await chrome.runtime.sendMessage({
-        type: soften ? "softenSite" : "silenceSite",
-        hostname: host,
-        url: guardianRenderedUrl || (tab && tab.url) || "",
-        tabId: tab && tab.id
-      })
-    );
+    const reply = await chrome.runtime.sendMessage({
+      type: soften ? "softenSite" : "silenceSite",
+      hostname: host,
+      url: guardianRenderedUrl || (tab && tab.url) || "",
+      tabId: tab && tab.id
+    });
+    guardianRequireOk(reply);
+    // Recorded, but the page did not step down (it now asks for a password,
+    // which is never softened, or it did not answer): its full warning and
+    // the red mark stay, and the popup says so instead of "a small reminder".
+    stillWarned = soften && reply.stillWarned === true;
   } catch (e) {
     silenceYes.disabled = false;
     silenceNo.disabled = false;
@@ -1036,17 +1040,19 @@ silenceYes.addEventListener("click", async () => {
     return;
   }
   guardianActionCount++;
-  guardianDropFlaggedAnswer();
+  if (!stillWarned) guardianDropFlaggedAnswer();
   guardianHideSilence();
   // Re-read the state, so the main button becomes the undo that the message
   // below points to. The quiet note would only repeat the message, so it
   // stays hidden this once.
   await renderQuiet();
   quietNote.hidden = true;
-  reportDone.textContent = guardianT(
-    guardianScopedKey(soften ? "popup_notscam_done" : "popup_silence_done"),
-    { host }
-  );
+  reportDone.textContent = stillWarned
+    ? guardianT("popup_conclusive_here")
+    : guardianT(
+        guardianScopedKey(soften ? "popup_notscam_done" : "popup_silence_done"),
+        { host }
+      );
   reportDone.hidden = false;
   // The message, not the undo button below it: a stray Enter must not undo
   // what the person just confirmed.

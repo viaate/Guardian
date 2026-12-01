@@ -51,13 +51,20 @@ function guardianPageKey(href) {
 // on forms.office.com/Pages/ResponsePage.aspx?id=... or google.com/url?q=...
 // the query is the only thing that does, and dropping it turned one reported
 // Microsoft Form into a report of every Microsoft Form.
+//
+// The last group are names that carry the VISITOR'S own email address, which
+// a phishing link often pre-fills: personal, and never what names the page.
+// Only by name. A first version dropped any parameter whose value looked like
+// an email address, and on paypal.com/donate?business=<charity's address>,
+// a Google Calendar ?cid= or a Teams ?users= link that address IS the page:
+// one report of a fake donation page covered every PayPal donate page.
 const GUARDIAN_NOISE_PARAMS =
-  /^(usp|utm_[a-z0-9_]*|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|igshid|_ga|entry\.[a-z0-9_.]+|x-goog-[a-z0-9-]+|x-amz-[a-z0-9-]+)$/i;
+  /^(usp|utm_[a-z0-9_]*|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|igshid|_ga|entry\.[a-z0-9_.]+|x-goog-[a-z0-9-]+|x-amz-[a-z0-9-]+|email|e-mail|emailaddress|email_address|user_email|useremail|login_hint)$/i;
 
-// The page key without those parameters, and without any parameter whose value
-// is an email address (never what names a page, and personal: a phishing link
-// often carries the victim's own, pre-filled). Everything else in the query
-// is kept, in its order. "" when nothing but the homepage would be left.
+// The page key without those parameters. Everything else in the query is kept,
+// in its order. A homepage whose query is nothing but those parameters keeps
+// its full key, as before this rule existed: it can still be reported and
+// matched exactly, and an entry an earlier version stored for it still counts.
 //
 // The person's own decisions (reports, and "not a scam" from the popup) are
 // stored under this key, so a victim's address or a signed-link token is not
@@ -82,15 +89,13 @@ function guardianPageKeyCore(href) {
       if (!pair) return false;
       const eq = pair.indexOf("=");
       const name = decode(eq < 0 ? pair : pair.slice(0, eq));
-      const value = decode(eq < 0 ? "" : pair.slice(eq + 1)).trim();
-      if (GUARDIAN_NOISE_PARAMS.test(name)) return false;
-      if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)) return false;
-      return true;
+      return !GUARDIAN_NOISE_PARAMS.test(name);
     });
   if (kept.length) return base + "?" + kept.join("&");
-  // Only noise after a bare homepage: that is the whole site, never a page.
+  // Only noise after a bare homepage: without it the key would be the whole
+  // site, so the full key stays.
   const path = base.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, "");
-  return path ? base : "";
+  return path ? base : key;
 }
 
 // Every stored form that names this page: its full key, and its core key when
@@ -98,14 +103,11 @@ function guardianPageKeyCore(href) {
 // so an entry stored without the noise above (a report, or a feed listing)
 // also covers the same page reached with a share tag, a pre-filled email or a
 // different signature added, and nothing else.
-// A homepage reached with only a share tag (google.com/?usp=x) is still the
-// homepage: no key at all.
 function guardianPageKeysFor(href) {
   const key = guardianPageKey(href);
   if (!key) return [];
   const core = guardianPageKeyCore(href);
-  if (!core) return [];
-  return core !== key ? [key, core] : [key];
+  return core && core !== key ? [key, core] : [key];
 }
 
 // Must a verdict about one page on this host stay about that one page? True for

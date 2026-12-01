@@ -285,8 +285,12 @@ defined in the context that calls it.
     popup offers that choice right on the warned page, including a page a
     threat feed lists (feeds have false positives too), and saying yes turns
     the warning on screen into the reminder at once. It is not offered on a
-    page asking for a password, which is never softened, nor for a warning
+    page asking for a password, which is never softened, nor on a page the
+    person reported (they withdraw the report instead), nor for a warning
     raised by a fake sign-in frame inside a page, which is not about the page.
+    The red mark goes only once the page has stepped down; a page that
+    put up a password box in the meantime keeps its full warning and its
+    mark, and the popup says so.
 
     On a website many people share (a cloud-storage bucket, a paste site) or
     a big trusted one, "that one site" is one page: a decision, like a
@@ -296,17 +300,21 @@ defined in the context that calls it.
     bucket. The stored address leaves out only query parameters that never
     say which page it is: share and campaign tags (?usp=sf_link, which
     Google adds to shared form links; utm_ and click identifiers), a Google
-    Form's pre-filled answers, a signed storage link's credentials, and any
-    value that is an email address. So a victim's pre-filled address or a
+    Form's pre-filled answers, a signed storage link's credentials, and the
+    parameters named for the visitor's own email address (email,
+    login_hint and the like). So a victim's pre-filled address or a
     signature is not kept on the computer, and the same page reached with a
     share tag is still the reported page. Everything else in the query
     stays and must match: on forms.office.com/Pages/ResponsePage.aspx?id=...
-    the query is the only thing that names the form. (A first version of
-    this change dropped the query whenever the path had two segments, and a
-    report of one Microsoft Form warned on every one; it was caught before
-    release.) Feed entries on trusted sites are matched the same way. A
-    phisher who adds some other parameter of their own still gets past an
-    exact entry. The trailing dot of a fully qualified name (docs.google.com.)
+    the query is the only thing that names the form, and on
+    paypal.com/donate?business=... the charity's own email address is. Two
+    broader first versions of this rule were caught by review before
+    release: one dropped the query whenever the path had two segments (one
+    reported Microsoft Form warned on every one), and one dropped any
+    parameter whose value was an email address (one fake donation page
+    warned on every PayPal donate page). Feed entries on trusted sites are
+    matched the same way. A phisher who adds some other parameter of their
+    own still gets past an exact entry. The trailing dot of a fully qualified name (docs.google.com.)
     is the same site for every report, feed entry and decision, including
     ones stored with the dot by earlier versions; a report used to keep the
     spelling it was made on, and the dotted spelling of a trusted site was

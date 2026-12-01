@@ -327,6 +327,23 @@ const dismissBtn = (frame) => {
       "next visit: " + t.frames[0].banners().length + " warnings, " + t.frames[0].strips().length + " strips");
   }
   {
+    // The person says yes, but in the meantime the page has put up a password
+    // box: it is never softened, so the full warning and the mark stay, and
+    // the popup says so instead of "a small reminder".
+    const B = makeBrowser();
+    const t = await navigate(B, 29, [{ url: "https://scam-example.top/alert" }]);
+    const p = await openPopup(B, 29);
+    await p.els["silence-btn"].click();
+    t.frames[0].opts.password = true;
+    await p.els["silence-yes"].click();
+    await settle(80);
+    check(t.frames[0].banners().length === 1 && B.badge.get(29) === "!" &&
+        p.els["report-done"].textContent.includes("still showing its full warning"),
+      "a page that asks for a password before the yes keeps its warning, and the popup says so",
+      "after a refused softening: " + t.frames[0].banners().length + " warnings, badge " +
+        JSON.stringify(B.badge.get(29)) + ", popup " + JSON.stringify(p.els["report-done"].textContent));
+  }
+  {
     // A password box that appears after the warning: never softened, so no offer.
     const B = makeBrowser();
     const t = await navigate(B, 26, [{ url: "https://scam-example.top/alert" }]);
