@@ -14,7 +14,8 @@ importScripts(
 // and email from it. What a trusted host CAN have is individual listed PAGES:
 // see guardianPageKey in data/page-key.js.
 function bgIsAllowlisted(host) {
-  host = (host || "").toLowerCase();
+  // A trailing dot is the same host (see guardianIsAllowlisted).
+  host = (host || "").toLowerCase().replace(/\.$/, "");
   if (!host) return false;
   if (
     typeof GUARDIAN_ALLOWLIST !== "undefined" &&

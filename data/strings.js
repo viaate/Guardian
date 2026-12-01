@@ -211,10 +211,11 @@ const GUARDIAN_STRINGS = {
     popup_silence_page: "Stop the reminders on this page",
     answer_quiet_page_main: "You told Guardian this page is all right",
     answer_quiet_page_sub: "Guardian did find something here, but it is staying quiet because you said this page is fine. If you have changed your mind, press \"Warn me on this page again\" just below.",
-    // A page Guardian never softens (it asks for a password) still shows the
-    // full warning after a dismissal. Offering to silence it would change
-    // nothing, and "Done. Guardian will not warn you" would be untrue.
-    popup_conclusive_here: "This page asks for a password, so Guardian keeps showing the full warning here even though you said this website is fine.",
+    // The tab still shows the full warning on a site the person softened -
+    // usually a page asking for a password, which is never softened, but also a
+    // tab warned before the dismissal. Only what is true in both cases: offering
+    // to silence it would change nothing.
+    popup_conclusive_here: "Guardian is still showing its full warning on this page. If you are not sure the page is safe, close it.",
     // Email scam patterns added in 1.2.0.
     reason_advanceFee: "This asks you to pay a fee before you can get money or a prize. Real winnings and inheritances never work like that.",
     reason_secrecy: "This asks you to keep it secret from your family. Scammers do that so no one can warn you.",
@@ -404,7 +405,7 @@ const GUARDIAN_STRINGS = {
     popup_silence_page: "Dejar de mostrar recordatorios en esta página",
     answer_quiet_page_main: "Usted le dijo a Guardian que esta página está bien",
     answer_quiet_page_sub: "Guardian sí encontró algo aquí, pero no avisa porque usted dijo que esta página está bien. Si cambió de opinión, pulse «Volver a avisarme en esta página» justo abajo.",
-    popup_conclusive_here: "Esta página pide una contraseña, así que Guardian sigue mostrando la advertencia completa aquí, aunque usted dijo que este sitio está bien.",
+    popup_conclusive_here: "Guardian sigue mostrando su advertencia completa en esta página. Si no está seguro de que la página sea segura, ciérrela.",
     reason_advanceFee: "Le piden pagar una tarifa antes de recibir dinero o un premio. Los premios y las herencias reales nunca funcionan así.",
     reason_secrecy: "Le piden que no le cuente a su familia. Los estafadores hacen eso para que nadie pueda advertirle.",
     reason_familyEmergency: "Dice que un familiar está en problemas y necesita dinero rápido. Antes de hacer nada, llámelo a él o a otro familiar a un número que usted ya conozca.",

@@ -97,7 +97,9 @@ function guardianFindSpoofedBrand(senderName, senderEmail) {
 }
 
 function guardianIsAllowlisted(hostname) {
-  const host = (hostname || "").toLowerCase();
+  // "www.irs.gov." is www.irs.gov: a trailing dot must not make a trusted site
+  // an ordinary one (see data/page-key.js, which already ignores it).
+  const host = (hostname || "").toLowerCase().replace(/\.$/, "");
   if (!host) return false;
   if (
     typeof GUARDIAN_ALLOWLIST !== "undefined" &&
@@ -561,9 +563,9 @@ function guardianAnalyze(opts) {
   let score = 0;
   const matched = []; // [{ category, weight, reasonKey }]
 
+  const hits = [];
   for (const [category, def] of Object.entries(GUARDIAN_PHRASES)) {
     // Some wording is only suspicious in an email. "Confirm your Medicare
-  const hits = [];
     // number and date of birth" is a scam when it arrives in your inbox -
     // Medicare never asks that by email - and an ordinary line on a hospital's
     // registration form or a tax preparer's sign-in page.

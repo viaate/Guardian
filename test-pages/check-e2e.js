@@ -116,6 +116,20 @@ const dismissBtn = (frame) => {
       "a dismissal in bucket-a quieted bucket-b: " + t2.frames[0].banners().length + " warnings");
   }
 
+  // --- 3b. a trailing dot is the same trusted site ---------------------------
+  // "www.irs.gov." is www.irs.gov. The page rules ignored the dot but the trust
+  // check did not, so the site was scanned like a stranger's while its
+  // dismissals followed the trusted-site rules - and a dismissed warning came
+  // back on every visit.
+  console.log("a trailing dot is the same trusted site");
+  for (const url of ["https://www.irs.gov./", "https://docs.google.com./forms/d/e/X/viewform"]) {
+    const B = makeBrowser();
+    const t = await navigate(B, 11, [{ url }]);
+    check(t.frames[0].banners().length === 0 && t.frames[0].strips().length === 0 && !B.badge.get(11),
+      new URL(url).hostname + " is trusted like its undotted name",
+      new URL(url).hostname + " was scanned and warned about");
+  }
+
   // --- 4. sub-frames ---------------------------------------------------------
   console.log("sub-frames");
   {
