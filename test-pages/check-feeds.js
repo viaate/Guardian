@@ -401,6 +401,20 @@ const openphishOk = (url) =>
       ? ok("an old cache keeps every hostname it had")
       : bad("the upgrade dropped hostnames it had no reason to drop");
 
+    // 1.0.0 stored a single blob instead of a per-feed cache, with the same
+    // query-less shared-host links. An install upgrading straight from 1.0.0
+    // reads it until a feed succeeds, so it gets the same rule.
+    const blob = makeWorker({
+      seed: {
+        blocklistHosts: ["evil.top"], blocklistUrls: ["https://pastebin.com/raw.php"],
+        blocklistUpdated: Date.now() - DAY
+      }
+    });
+    (await blob.ctx.blockSource("https://pastebin.com/raw.php?i=Innocent99", "")) === "" &&
+    (await blob.ctx.blockSource("https://evil.top/", "")) === "feed"
+      ? ok("a 1.0.0 blob's query-less shared-host link flags nothing; its hostnames still count")
+      : bad("an install upgrading from 1.0.0 flags every raw.php paste, or lost its hostnames");
+
     // A cache already in the current format keeps a shared-host link: the new
     // code only stores one without a query when the listed link had none.
     const current = makeWorker({

@@ -140,6 +140,12 @@ function bgFeedFresh(at, now) {
 // Hostnames and links on ordinary hosts are kept.
 const FEED_CACHE_VERSION = 2;
 
+// The same rule for the single-blob format 1.0.0 stored (blocklistUrls), which
+// an install upgrading straight from 1.0.0 still reads until a feed succeeds.
+function bgPre12LinkUsable(u) {
+  return !!u && !guardianHostOnList(guardianHostOf(u), GUARDIAN_PATH_MATCH_HOSTS);
+}
+
 function bgMigrateFeedCache(stored) {
   const out = {};
   for (const [k, v] of Object.entries(stored || {})) {
@@ -246,7 +252,7 @@ async function loadBlocklist() {
     // ancient blob would ride on a fresh date. Same age limit as the feeds.
     if (Object.keys(cache).length === 0 && bgFeedFresh(blocklistUpdated, now)) {
       for (const h of blocklistHosts || []) if (h) union.hosts.add(h);
-      for (const u of blocklistUrls || []) if (u) union.urls.add(u);
+      for (const u of blocklistUrls || []) if (bgPre12LinkUsable(u)) union.urls.add(u);
       union.freshUntil = Math.min(union.freshUntil, blocklistUpdated + FEED_MAX_AGE_MS);
     }
     bgInstallBlocklist(union);
@@ -559,7 +565,7 @@ async function refreshBlocklist() {
     // only until a feed succeeds and replaces it.
     if (!hadCache && !anyOk && bgFeedFresh(stored.blocklistUpdated, now)) {
       for (const h of stored.blocklistHosts || []) if (h) union.hosts.add(h);
-      for (const u of stored.blocklistUrls || []) if (u) union.urls.add(u);
+      for (const u of stored.blocklistUrls || []) if (bgPre12LinkUsable(u)) union.urls.add(u);
       union.freshUntil = Math.min(union.freshUntil, stored.blocklistUpdated + FEED_MAX_AGE_MS);
     }
     bgInstallBlocklist(union);
