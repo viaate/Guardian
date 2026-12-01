@@ -281,17 +281,23 @@ defined in the context that calls it.
     asking for a Medicare number. `test-pages/check-email-corpus.js` fails if
     any web-scored phrase changes or a new category is scored on the web.
 
-    Some of the new wording is a claim rather than a request ("your Medicare
-    coverage will be suspended", "we detected a virus"). A claim alone cannot
-    unlock the bonus for a brand in the sender's display name: real emails
-    from "Humana Medicare" or a campus "Microsoft 365 Support" desk say exactly
-    those things, and with that bonus they reached the full warning.
+    The email wording itself follows one rule: it counts a DEMAND, never a
+    description. "You must pay a fee to release your inheritance" is the scam;
+    "withholding must be applied before your winnings can be released" is a
+    real state lottery, and "our service fee to remove the virus is $89" is a
+    real repair shop. Both of those reached the full warning while the list
+    held descriptions. And no wording added since 1.1.2 can unlock the bonus
+    for a brand in the sender's display name or a Reply-To mismatch: those
+    work exactly as in 1.1.2. Real senders named "Humana Medicare", "Microsoft
+    365 Support - Campus IT", "Apple User Group" or "IRS Enrolled Agent" said
+    the new words and, with that bonus, got the full warning.
 
     Known misses, by choice: an email that only claims a virus and asks you to
     install remote-access software is not warned about, because a genuine help
     desk writes the same words; the fake technician is caught when he asks to
-    be paid. Measured on the corpus: the review's five, 13 of 15 written
-    variants, and none of 51 genuine emails and pages. That corpus is written
+    be paid. Measured on the corpus: the review's five, 12 of 15 written
+    variants, and none of 68 genuine emails and pages, 21 of them with their
+    real sender names. That corpus is written
     for the test, not a detection rate. A newsletter email that quotes the
     whole Medicare scam with no advice wording at all would still be warned
     about.
@@ -306,8 +312,8 @@ defined in the context that calls it.
     legitimate businesses administer differently from companies, which only
     their own domain should be asking you to sign in to. The same list drives
     the email display-name rule: an insurer writing as "Humana Medicare" that
-    asks the reader to verify an account still gets the spoofed-sender bonus.
-    A claim alone no longer does (item 14).
+    asks the reader to verify an account still gets the spoofed-sender bonus,
+    as in 1.1.2. Wording added since then never unlocks it (item 14).
 
 ## External review, November 2026
 
