@@ -999,6 +999,22 @@ function guardianIframeFor(win) {
   return null;
 }
 
+// Was this click (or Enter/Space on a focused button) made by a real person?
+//
+// Every button Guardian draws goes through this one check, so it is easy to
+// audit. A web page's own script can call .click() on any element, or build a
+// click event and dispatch it, and the browser marks every such event as
+// untrusted. Without this check a scam page could press "This is not a scam"
+// on Guardian's warning itself: the warning vanished before anyone read it,
+// and the dismissal it recorded softened every later visit too. Not a single
+// real click was needed.
+//
+// Keyboard users lose nothing: pressing Enter or Space on a focused button
+// makes the browser produce a click that IS trusted.
+function guardianIsRealClick(e) {
+  return !!(e && e.isTrusted === true);
+}
+
 // The cover drawn over a neutralized advert. The caller positions it.
 // It always names the destination, so the person can check our claim, and it
 // always offers a one-click undo.
@@ -1025,6 +1041,9 @@ function guardianBuildAdCover(destHost, kind, onUndo) {
   undo.className = "guardian-adcover-undo";
   undo.textContent = guardianT("adblock_undo");
   undo.addEventListener("click", (e) => {
+    // The undo switches the advert shield off for this site, so the advert's
+    // own page must not be able to press it for the person.
+    if (!guardianIsRealClick(e)) return;
     e.preventDefault();
     e.stopPropagation();
     if (onUndo) onUndo();
@@ -1050,7 +1069,12 @@ function guardianBuildAdCover(destHost, kind, onUndo) {
 // So: never throw, and if the tab is somehow still here a moment later, get
 // the person off the page anyway. A button labelled "Close this page" that
 // does nothing is worse than useless to someone who is frightened.
+//
+// Called with no event only by Guardian itself (the banner's capture handler,
+// which has already checked the click was real). Called WITH an event, it is a
+// button listener, and a click the page made up is ignored like any other.
 function guardianCloseThisPage(e) {
+  if (e && !guardianIsRealClick(e)) return;
   if (e) {
     e.preventDefault();
     e.stopPropagation();
@@ -1161,7 +1185,13 @@ function guardianBuildBanner(reason, mode, context) {
       : mode === "remote"
         ? guardianT("remote_dismiss")
         : guardianT("banner_dismiss_page");
+  // __guardianRun lives in the content script's own isolated world, so the
+  // page's scripts cannot see or call it. They can only reach the button
+  // through clicks, and the click paths below refuse clicks they made up.
   dismissBtn.__guardianRun = () => {
+    // Marked BEFORE removal: page-scan.js puts back a warning that vanishes
+    // without this mark, because then the page removed it, not the person.
+    banner.__guardianDismissed = true;
     banner.remove();
     if (banner.__guardianRelease) banner.__guardianRelease();
     // Dismissing IS the person telling us we got it wrong. Log it as a
@@ -1180,7 +1210,10 @@ function guardianBuildBanner(reason, mode, context) {
       // stale context or demo page: nothing to log, the banner is gone
     }
   };
-  dismissBtn.addEventListener("click", () => dismissBtn.__guardianRun());
+  dismissBtn.addEventListener("click", (e) => {
+    if (!guardianIsRealClick(e)) return;
+    dismissBtn.__guardianRun();
+  });
   actions.appendChild(dismissBtn);
 
   body.appendChild(actions);
@@ -1199,7 +1232,7 @@ function guardianBuildBanner(reason, mode, context) {
     // page can still be tabbed behind is only a warning for people using a
     // mouse: everyone else can keep typing into the form underneath.
     banner.addEventListener("keydown", (e) => {
-      if (e.key !== "Tab") return;
+      if (e.key !== "Tab" || !guardianIsRealClick(e)) return;
       const focusable = banner.querySelectorAll("button, [href], [tabindex]:not([tabindex='-1'])");
       if (!focusable.length) return;
       const first = focusable[0];
@@ -1242,6 +1275,10 @@ function guardianBuildBanner(reason, mode, context) {
     if (!t || !banner.contains(t)) return;
     e.stopImmediatePropagation();
     e.preventDefault();
+    // A click the page's own script made up is swallowed here and goes no
+    // further: not to this handler's actions, and not to the button's own
+    // listener either.
+    if (!guardianIsRealClick(e)) return;
     if (t.classList.contains("guardian-btn-primary")) guardianCloseThisPage();
     else dismissBtn.__guardianRun();
   }
@@ -1272,7 +1309,8 @@ function guardianBuildCaution(textKey, variantClass, onDismiss, dismissKey) {
   const btn = document.createElement("button");
   btn.className = "guardian-caution-dismiss";
   btn.textContent = guardianT(dismissKey || "caution_dismiss");
-  btn.addEventListener("click", () => {
+  btn.addEventListener("click", (e) => {
+    if (!guardianIsRealClick(e)) return;
     bar.remove();
     if (onDismiss) onDismiss();
   });
