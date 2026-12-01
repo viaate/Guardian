@@ -464,6 +464,9 @@ const GUARDIAN_PHRASES = {
   benefitsAsk: {
     weight: 3,
     reasonKey: "reason_benefitsAsk",
+    // Email only: a web form asking for these is how hospitals, pharmacies and
+    // tax preparers verify identity. See guardianAnalyze.
+    emailOnly: true,
     phrases: [
       "confirm your medicare number",
       "verify your medicare number",

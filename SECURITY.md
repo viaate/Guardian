@@ -194,14 +194,19 @@ defined in the context that calls it.
 
 10. **The scam-awareness exemption is a deliberate, disclosed trade.** A page
     that teaches about a scam quotes the scam's own words and so scores like
-    one: a description of the tech-support scam plus the toll-free number the
-    article is telling you *not* to ring scored 7 against a threshold of 6, and
-    Guardian covered a sheriff's fraud-alert page and a senior centre newsletter
-    with "STOP. This is a scam." Those pages are read by exactly the people
-    Guardian is for, so `guardianAnalyze` now caps the score below the caution
-    threshold when two or more phrases from `GUARDIAN_TEACHING_MARKERS` appear
+    one: a written example of a sheriff's fraud alert (a description of the
+    tech-support scam plus the toll-free number it tells you *not* to ring)
+    scored 7 against a threshold of 6, enough for "STOP. This is a scam." Two
+    real awareness pages checked later, from the Better Business Bureau and a
+    county sheriff, both scored 0: professional writers paraphrase the scam
+    and rarely print its number, so this is rarer in the wild than the example
+    suggested. Those pages are read by exactly the people Guardian is for, so
+    `guardianAnalyze` caps the score below the caution threshold when two or
+    more phrases from `GUARDIAN_TEACHING_MARKERS` appear
     (`data/scam-phrases.js`) — wording like "hang up", "Microsoft will never
-    call you", "how to spot".
+    call you", "how to spot". Since 1.2.0 the cap also covers the caution band:
+    it used to start at 6, so an article quoting just two scam phrases landed
+    at 4 or 5 and still got a "might be a scam" strip.
 
     The cost is an evasion path, and it should be attacked: a scam page could
     plant two of those phrases, invisibly, to hold its own score down. Three
@@ -258,6 +263,24 @@ defined in the context that calls it.
     subjects must stay below it, and below the caution line when read as a web
     page. That corpus is a few dozen emails written for the test, not a
     measured detection rate.
+
+    A request for a Medicare or Social Security number counts only in email.
+    On a web page it is how hospitals, pharmacies and tax preparers verify
+    identity: scored there, it turned two existing caution strips into
+    full-page warnings and gave an employer's background-check page a new one.
+    The same test now holds five such pages to their 1.1.2 scores. What
+    remains: a newsletter email that quotes the whole Medicare scam with no
+    advice wording at all would still be warned about.
+
+15. **Government programmes read as brands.** "Social Security" and
+    "Medicare" are in the brand list, because scammers borrow both names. But
+    the brand rule adds 5 when a page names a brand it is not hosted by and
+    asks for a password, and a pharmacy's Medicare Part D sign-in or a tax
+    preparer's login does exactly that. Both reach a caution strip (5). This
+    is older than 1.2.0 and was found while checking 1.2.0's email changes; it
+    is not fixed yet. The likely fix is to treat programmes that many
+    legitimate businesses administer differently from companies, which only
+    their own domain should be asking you to sign in to.
 
 ## External review, November 2026
 

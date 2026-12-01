@@ -232,12 +232,53 @@ if (genuine.length < 16) bad("only " + genuine.length + " genuine emails; the ga
 // The practice page's ordinary examples are, by design, what real life looks
 // like. If a new phrase makes one of them look like a scam, the phrase is
 // wrong, not the example.
-console.log("\nGenuine practice scenarios (must score < " + CAUTION + " as a web page)");
-const { GUARDIAN_SCENARIOS } = require(path.join(ROOT, "practice/scenarios.js"));
-for (const s of GUARDIAN_SCENARIOS.filter((x) => !x.scam)) {
-  const w = scoreWeb(s.title, s.body.join("\n"));
-  row("practice", s.kind + ": " + s.title, "", w.score, w.score < CAUTION ? "quiet" : "FALSE ALARM");
-  if (w.score >= CAUTION) bad("genuine practice scenario scores " + w.score + ": " + s.title);
+//
+// Practice mode is not published or packaged, so a release checkout does not
+// have it. Say so out loud rather than pass quietly: a skipped gate that looks
+// like a passed one is how a regression gets through.
+const scenariosFile = path.join(ROOT, "practice/scenarios.js");
+if (!fs.existsSync(scenariosFile)) {
+  console.log("\nGenuine practice scenarios: SKIPPED (practice mode is not in this checkout)");
+} else {
+  console.log("\nGenuine practice scenarios (must score < " + CAUTION + " as a web page)");
+  const { GUARDIAN_SCENARIOS } = require(scenariosFile);
+  for (const s of GUARDIAN_SCENARIOS.filter((x) => !x.scam)) {
+    const w = scoreWeb(s.title, s.body.join("\n"));
+    row("practice", s.kind + ": " + s.title, "", w.score, w.score < CAUTION ? "quiet" : "FALSE ALARM");
+    if (w.score >= CAUTION) bad("genuine practice scenario scores " + w.score + ": " + s.title);
+  }
+}
+
+// Legitimate identity checks on the web. "Confirm your Medicare number and
+// date of birth" is a scam in an email and an ordinary line on a hospital's
+// registration form, a pharmacy's Medicare Part D page or a tax preparer's
+// sign-in. Scored on the web, benefitsAsk turned two existing caution strips
+// into full-page warnings and gave an employer's background-check page a new
+// one, so it is scored for email only. The ceiling for each page is its 1.1.2
+// score: these phrases may not make any of them worse. (The tax preparer and
+// the pharmacy already reach 5 in 1.1.2 through the brand rule, which treats
+// "Social Security" and "Medicare" as names a scammer would borrow.)
+console.log("\nLegitimate identity checks on the web (may not score above 1.1.2)");
+const IDENTITY_PAGES = [
+  ["credit union enrollment", "www.summitcu.org", "Enroll in Online Banking",
+   "To verify your account, enter your member number and confirm your Social Security number. Then create a password.", true, 0],
+  ["hospital registration", "www.lakesidehealth.org", "Patient Registration",
+   "Please have your insurance card ready. Enter your Medicare number and date of birth so we can verify your coverage before your visit.", false, 0],
+  ["tax preparer", "www.smalltownbookkeeping.com", "Start your return",
+   "Verify your Social Security number and date of birth match your Social Security card. Sign in to continue.", true, 5],
+  ["employer background check", "careers.midwestlogistics.com", "Background check consent",
+   "Please verify your Social Security number for the background check. Your account will be reviewed within 24 hours.", false, 1],
+  ["pharmacy Part D", "www.hometownrx.com", "Medicare Part D enrollment",
+   "Enter your Medicare number and date of birth to check your Part D coverage. Verify your account with the code we text you.", true, 5]
+];
+for (const [name, host, title, text, pwd, ceiling] of IDENTITY_PAGES) {
+  const r = web.guardianAnalyze({
+    title, text, hostname: host, hasPasswordField: pwd, hasEmailInput: false,
+    insecureLogin: false, isEmail: false
+  });
+  row("identity", name, "", r.score, r.score <= ceiling ? "no worse" : "WORSE");
+  if (r.score > ceiling) bad(name + " scores " + r.score + " on the web; 1.1.2 scored " + ceiling);
+  if (r.categories.includes("benefitsAsk")) bad("benefitsAsk fired on a web page: " + name);
 }
 
 // Every new category must explain itself in plain language and show up in the

@@ -138,6 +138,21 @@ for (const [what, text] of TEACHING) {
 }
 ok("pages teaching about scams are not warned about");
 
+// The caution band too. The cap used to start at the warning line (6), so an
+// article quoting just two scam phrases landed at 4 or 5 and still got a
+// "might be a scam" strip. This one scores 5 without the cap: the virus claim
+// (4) plus "act now" (1).
+const cautionBand = ctx.guardianAnalyze({
+  title: "How to spot a tech support scam",
+  text: "Scammers say your computer is infected and tell you to act now. " +
+        "Hang up. Microsoft will never call you.",
+  hostname: "www.example-library.org",
+  hasPasswordField: false, hasEmailInput: false, insecureLogin: false, isEmail: false
+});
+cautionBand.score < 4
+  ? ok("an article quoting two scam phrases gets no caution strip either")
+  : bad("a scam-awareness article in the caution band still gets a strip (" + cautionBand.score + ")");
+
 // The same wording, on a look-alike domain, must still be caught: the cap is
 // allowed to apply only when the wording alone convicted the page.
 const planted = ctx.guardianAnalyze({

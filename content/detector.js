@@ -556,6 +556,11 @@ function guardianAnalyze(opts) {
   const matched = []; // [{ category, weight, reasonKey }]
 
   for (const [category, def] of Object.entries(GUARDIAN_PHRASES)) {
+    // Some wording is only suspicious in an email. "Confirm your Medicare
+    // number and date of birth" is a scam when it arrives in your inbox -
+    // Medicare never asks that by email - and an ordinary line on a hospital's
+    // registration form or a tax preparer's sign-in page.
+    if (def.emailOnly && !opts.isEmail) continue;
     if (def.phrases.some((p) => combined.includes(p))) {
       score += def.weight;
       matched.push({ category, weight: def.weight, reasonKey: def.reasonKey });
@@ -796,18 +801,21 @@ function guardianAnalyze(opts) {
   }
 
   // A page that is TEACHING about a scam quotes the scam's own words, so it
-  // scores like one. Cap it below the warning threshold - but only when the
-  // case against the page rests on its wording ALONE. Every signal below is a
-  // fact about the address, the sender or the form, and a fraud-alert page
-  // does not sit on a look-alike domain, spoof a sender or ask for a password:
-  // if any of them fired, the wording is not what convicted the page and the
-  // cap must not apply. It only ever lowers a score, and only one that had
-  // already crossed the warning line, so it can soften a verdict but never
+  // scores like one. Cap it below the caution strip - but only when the case
+  // against the page rests on its wording ALONE. Every signal below is a fact
+  // about the address, the sender or the form, and a fraud-alert page does not
+  // sit on a look-alike domain, spoof a sender or ask for a password: if any of
+  // them fired, the wording is not what convicted the page and the cap must not
+  // apply. It only ever lowers a score, so it can soften a verdict but never
   // create one.
+  //
+  // It used to apply only from the warning line (6) up, so an article quoting
+  // two scam phrases - "your computer is infected", "act now" - landed at 4 or
+  // 5 and still got a "might be a scam" strip across the top of a library page.
   if (
     !cloneReason && !mimicReason && !typoReason && !spoofReason &&
     !linkReason && !replyToReason && !brandReason && !insecureReason &&
-    score >= GUARDIAN_SCORE_THRESHOLD
+    score > GUARDIAN_TEACHING_CAP
   ) {
     const teaching = GUARDIAN_TEACHING_MARKERS.filter((m) => combined.includes(m));
     if (teaching.length >= 2) score = Math.min(score, GUARDIAN_TEACHING_CAP);
