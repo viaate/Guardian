@@ -94,9 +94,10 @@ const GUARDIAN_PHRASES = {
   // either one alone stays at 3, which is quiet even with a Reply-To mismatch
   // (+2); the claim WITH the remote-access ask reaches 6, which is the scam.
   virusClaim: {
-    weight: 3,
+    weight: 2,
     reasonKey: "reason_techSupport",
     emailOnly: true,
+    claimOnly: true,
     phrases: [
       "we detected a virus on your",
       "we have detected a virus on your",
@@ -124,7 +125,7 @@ const GUARDIAN_PHRASES = {
   // for it too, which is why it is email only and, alone, stays quiet (see
   // virusClaim for how the two add up).
   remoteAccessAsk: {
-    weight: 3,
+    weight: 2,
     reasonKey: "reason_remoteAccess",
     emailOnly: true,
     phrases: [
@@ -135,6 +136,27 @@ const GUARDIAN_PHRASES = {
       "instale un programa de acceso remoto",
       "descargar un programa de acceso remoto",
       "descargue un programa de acceso remoto"
+    ]
+  },
+
+  // Paying to have the "virus" removed: what turns the tech-support claim into
+  // the scam. The claim and the remote-access request on their own (2 + 2) stay
+  // quiet, because a genuine help desk writes exactly that - "we detected a
+  // virus on your laptop and removed it; next time, download our remote access
+  // software" - and at 3 + 3 it got the full warning. The fake technician
+  // always wants paying; the library help desk did not.
+  removalFee: {
+    weight: 2,
+    reasonKey: "reason_techSupport",
+    emailOnly: true,
+    phrases: [
+      "pay a service fee to remove",
+      "pay a fee to remove the virus",
+      "pay a fee to remove the infection",
+      "service fee to remove the infection",
+      "service fee to remove the virus",
+      "pague una tarifa para eliminar el virus",
+      "pagar una tarifa de servicio para eliminar"
     ]
   },
 
@@ -266,6 +288,10 @@ const GUARDIAN_PHRASES = {
   advanceFee: {
     weight: 3,
     reasonKey: "reason_advanceFee",
+    // Email only: on a web page it stacked with prizes' "you have won" and put
+    // the full warning on a parish raffle results page ("to receive your prize,
+    // you must pay the $12 shipping") and a lottery-tax explainer.
+    emailOnly: true,
     // Only the scam's own voice, talking to the reader. A fraud newsletter
     // PARAPHRASES the scam - "they claim you won but must pay a fee to release
     // your prize" - and "fee to release your prize" matched that newsletter
@@ -277,21 +303,31 @@ const GUARDIAN_PHRASES = {
       "to release your winnings you must pay",
       "to claim your prize, you must pay",
       "to claim your prize you must pay",
-      "to receive your winnings, you must pay",
-      "to receive your winnings you must pay",
-      "to receive your prize, you must pay",
-      "to receive your prize you must pay",
-      "to receive your inheritance, you must pay",
-      "to receive your inheritance you must pay",
       // Spanish
       "para liberar sus ganancias, debe pagar",
       "para liberar sus ganancias debe pagar",
       "para reclamar su premio, debe pagar",
       "para reclamar su premio debe pagar",
-      "para recibir su premio, debe pagar",
-      "para recibir su premio debe pagar",
-      "para recibir su herencia, debe pagar",
-      "para recibir su herencia debe pagar"
+      // "To receive your prize, you must pay" is gone: a parish raffle email
+      // ("...the $12 shipping") and a lottery-tax explainer ("...federal
+      // withholding") said exactly that and got the full warning. The scam's
+      // tell is a fee to RELEASE or CLAIM money, not paying to receive it.
+      "before the winnings can be released",
+      "before the funds can be released",
+      "before your winnings can be released",
+      "antes de que se liberen los fondos",
+      "antes de que se liberen sus ganancias",
+      // A fee to release the money, the advance-fee scam's own words. Taken out
+      // once because a bank newsletter PAGE paraphrasing the scam got a caution
+      // strip; this category is now email-only, where an article like that also
+      // carries the advice wording that caps it.
+      "fee to release the funds",
+      "fee to release your inheritance",
+      "fee to release your winnings",
+      "fee to release your prize",
+      "tarifa para liberar los fondos",
+      "tarifa para liberar su herencia",
+      "debe pagar primero una tarifa",
     ]
   },
 
@@ -334,6 +370,7 @@ const GUARDIAN_PHRASES = {
     weight: 3,
     reasonKey: "reason_prizes",
     emailOnly: true,
+    claimOnly: true,
     phrases: [
       "unclaimed inheritance",
       "share for assisting",
@@ -389,9 +426,6 @@ const GUARDIAN_PHRASES = {
       "los números de atrás de la tarjeta",
       "compre tarjetas de regalo y envíe",
       "una foto de la tarjeta",
-      // A grandchild says tú, not usted, and the scam copies the grandchild.
-      "envíame los códigos",
-      "mándame los códigos",
       // German
       "kaufen sie geschenkkarten",
       "senden sie mir die codes",
@@ -404,6 +438,20 @@ const GUARDIAN_PHRASES = {
       // Portuguese
       "compre cartões-presente",
       "envie-me os códigos"
+    ]
+  },
+
+  // The same ask in tú, the form a grandchild uses - email only. On a web page
+  // "envíame los códigos" is ordinary Spanish: a classmate asking for source
+  // code, a teacher collecting homework, gamers swapping friend codes. Scored
+  // there, all three got the "might be a scam" strip.
+  giftCardAskTu: {
+    weight: 5,
+    reasonKey: "reason_giftCardAsk",
+    emailOnly: true,
+    phrases: [
+      "envíame los códigos",
+      "mándame los códigos"
     ]
   },
 
@@ -427,6 +475,7 @@ const GUARDIAN_PHRASES = {
     weight: 1,
     reasonKey: "reason_secrecy",
     emailOnly: true,
+    claimOnly: true,
     phrases: [
       "don't tell mom or dad",
       "don't tell mom and dad",
@@ -479,6 +528,7 @@ const GUARDIAN_PHRASES = {
     weight: 2,
     reasonKey: "reason_familyEmergency",
     emailOnly: true,
+    claimOnly: true,
     phrases: [
       "bail money",
       "money for bail",
@@ -526,6 +576,7 @@ const GUARDIAN_PHRASES = {
     weight: 3,
     reasonKey: "reason_threats",
     emailOnly: true,
+    claimOnly: true,
     phrases: [
       "medicare coverage will be suspended",
       "medicare benefits will be suspended",

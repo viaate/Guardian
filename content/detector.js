@@ -425,7 +425,9 @@ const GUARDIAN_SIGNAL_KEYS = {
   benefitsThreat: "signal_threats",
   virusClaim: "signal_virus",
   remoteAccessAsk: "signal_remoteAccess",
-  windfall: "signal_prizes"
+  windfall: "signal_prizes",
+  giftCardAskTu: "signal_giftcard",
+  removalFee: "signal_virus"
 };
 
 // What is actually wrong with this ADDRESS, in plain language. Everything here
@@ -567,7 +569,9 @@ function guardianAnalyze(opts) {
     if (def.emailOnly && !opts.isEmail) continue;
     if (def.phrases.some((p) => combined.includes(p))) {
       score += def.weight;
-      matched.push({ category, weight: def.weight, reasonKey: def.reasonKey });
+      matched.push({
+        category, weight: def.weight, reasonKey: def.reasonKey, claimOnly: !!def.claimOnly
+      });
     }
   }
 
@@ -766,11 +770,17 @@ function guardianAnalyze(opts) {
   // does not match the sending address. Requires at least one non-urgency
   // scam category in the body so a real person named Chase writing
   // "do this right away" is never flagged as a fake bank.
+  // A brand in the display name only counts against a sender who is ASKING
+  // for something. Claim-only wording ("your Medicare coverage will be
+  // suspended", "we detected a virus on your computer") does not unlock it:
+  // a real insurer writing as "Humana Medicare" or a campus help desk as
+  // "Microsoft 365 Support" says exactly those things, and with the +5 below
+  // they reached the full warning. Categories mark this with claimOnly.
   let spoofReason = null;
   if (
     opts.isEmail &&
     opts.spoofedBrand &&
-    matched.some((m) => m.category !== "urgency")
+    matched.some((m) => m.category !== "urgency" && !m.claimOnly)
   ) {
     score += 5;
     spoofReason = guardianT("reason_spoof", {
@@ -798,7 +808,7 @@ function guardianAnalyze(opts) {
   if (
     opts.isEmail &&
     opts.replyToDomain &&
-    matched.some((m) => m.category !== "urgency")
+    matched.some((m) => m.category !== "urgency" && !m.claimOnly)
   ) {
     score += 2;
     replyToReason = guardianT("reason_replyto", { domain: opts.replyToDomain });

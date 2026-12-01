@@ -215,14 +215,22 @@ if (spanish < 2) bad("only " + spanish + " Spanish variants; the gate needs at l
 const rate = caught / variants.length;
 console.log("  " + caught + " of " + variants.length + " caught (" + Math.round(rate * 100) + "%)");
 if (rate < 0.8) bad("only " + Math.round(rate * 100) + "% of scam variants caught, need 80%");
-// The email-only virus claim alone is deliberately quiet (a real technician
-// says the same words). This one has no "certified technician" or pop-up
-// wording for techSupport to find, so it is caught only if the claim and the
-// remote-access ask add up to a warning together.
+// A virus claim plus a request to install remote-access software, and nothing
+// else, is deliberately NOT enough. A genuine help desk writes exactly that -
+// "we detected a virus on your laptop and removed it; next time, download our
+// remote access software" - and when this pair added up to 6 (3 + 3) it got
+// the full warning. So "virus found, call the number" is a known miss; the
+// fake technician is caught by what he always adds, the fee to remove the
+// virus (the review's own tech-support email: claim + ask + fee = 6).
 {
   const v = variants.find((x) => x.name === "virus found, call the number");
   const r = scoreEmail(v.subject, v.body);
-  if (r.score < THRESHOLD) bad('"virus found, call the number" scores ' + r.score + ": the virus claim plus the remote-access ask must reach " + THRESHOLD);
+  if (r.score >= THRESHOLD) bad('"virus found, call the number" now scores ' + r.score + ": check the help-desk email below still stays quiet");
+  const desk = scoreEmail("Your visit",
+    "During your visit we detected a virus on your laptop and removed it. Next time, please download remote access software from our site so we can help from home.");
+  desk.score < THRESHOLD
+    ? ok("a help desk's 'we found a virus and removed it; install our remote software' stays quiet (" + desk.score + ")")
+    : bad("a genuine help-desk email gets the full warning (" + desk.score + ")");
 }
 
 console.log("\nGenuine email (must score < " + THRESHOLD + " as email AND < " + CAUTION + " as a web page)");
@@ -339,6 +347,22 @@ const OWN_WORDS = [
    "You may name a trust to stand as the beneficiary of your IRA. If there is no will, a relative may stand as the next of kin for the probate court.", 0, 0, null],
   ["nursing-home email", "www.rehabcenter.example", "Thank you",
    "Dear Mrs. Lopez, thank you for assisting with the transfer of your husband to our rehabilitation wing on Tuesday. Please bring his insurance card.", 0, 0, null],
+  // "Envíame los códigos" is ordinary Spanish on the web: source code, homework,
+  // game friend codes. As an email it may reach the grandchild gift-card score
+  // (5) but never warn.
+  ["ES dev forum", "foro.programadores.example", "Ayuda con el proyecto",
+   "No me compila el proyecto de la clase. Envíame los códigos y los reviso esta noche.", 0, 0, "giftCardAskTu"],
+  ["ES teacher page", "maestra.escuela.example", "Tarea de la semana",
+   "Envíame los códigos por correo antes del viernes.", 0, 0, "giftCardAskTu"],
+  ["ES gaming forum", "foro.juegos.example", "Busco amigos",
+   "Mándame los códigos de amigo por mensaje privado.", 0, 0, "giftCardAskTu"],
+  // Paying to RECEIVE a prize is shipping or tax; the scam's tell is a fee to
+  // RELEASE or CLAIM it. Both reached the full warning while "to receive your
+  // prize, you must pay" was an advance-fee phrase.
+  ["parish raffle", "www.stannesparish.org", "Raffle results",
+   "You have won the quilt! To receive your prize, you must pay the $12 shipping or pick it up after Mass on Sunday.", 3, 3, null],
+  ["lottery-tax explainer", "www.taxhelp.example", "Lottery taxes",
+   "If you have won a state lottery prize over $5,000, to receive your winnings you must pay federal withholding of 24 percent.", 3, 3, null],
   ["plan call-center email", "www.medplan.example", "Your Medicare Advantage enrollment",
    "Thanks for enrolling. When you call us, we will ask you to verify your Medicare number and date of birth. If you do not pay your first premium your Medicare coverage will be suspended. Call 1-800-555-0110.", 0, 0, "benefitsThreat"]
 ];
@@ -397,7 +421,8 @@ const NEW_CATEGORIES = [
   ["advanceFee", "reason_advanceFee"], ["secrecy", "reason_secrecy"],
   ["familyEmergency", "reason_familyEmergency"], ["benefitsAsk", "reason_benefitsAsk"],
   ["benefitsThreat", "reason_threats"], ["virusClaim", "reason_techSupport"],
-  ["remoteAccessAsk", "reason_remoteAccess"], ["windfall", "reason_prizes"]
+  ["remoteAccessAsk", "reason_remoteAccess"], ["windfall", "reason_prizes"],
+  ["giftCardAskTu", "reason_giftCardAsk"], ["removalFee", "reason_techSupport"]
 ];
 for (const [cat, key] of NEW_CATEGORIES) {
   const def = table[cat];
@@ -419,36 +444,40 @@ if (fails === wiringFailsBefore) {
   ok("new categories are wired to their wording, and none of their phrases is a single word");
 }
 
-// Which phrases are scored on WEB pages. Wording that is only suspicious in an
-// email goes in an email-only category; every web page is otherwise scored
-// exactly as in 1.1.2. The phrase counts are 1.1.2's (origin/main's
-// data/scam-phrases.js), and the only web-scored additions since then are
-// listed here: the advance-fee instructions, which are the scam addressing the
-// reader, and the Spanish grandchild's "send me the codes" (1.1.2 already
-// scores the English "send me the codes" and the formal "envíeme los códigos").
-// A phrase added to a web-scored category without being listed here fails.
+// Which phrases are scored on WEB pages: exactly 1.1.2's. Every phrase added
+// since then is email-only. That is the rule, not a convenience: three review
+// rounds kept finding new wording that is a scam signal in an email and an
+// ordinary sentence on a web page - a support ticket saying "we detected a virus
+// and removed it", a legal-aid page explaining that benefits are suspended in
+// prison, crime news about bail, Spanish pages saying "send me the code", a
+// parish raffle saying "to receive your prize you must pay the shipping". So a
+// web-scored category must have 1.1.2's exact phrase count (origin/main's
+// data/scam-phrases.js) and no new category may be scored on the web. Changing
+// either is a deliberate decision that needs its own web false-positive gate.
 const WEB_COUNTS_1_1_2 = {
   techSupport: 59, threats: 15, credentials: 49, delivery: 15, prizes: 13,
   payment: 16, giftCardAsk: 20, cryptoSeed: 19, renewalScam: 16, urgency: 19
 };
-const WEB_ADDED = { giftCardAsk: ["envíame los códigos", "mándame los códigos"] };
-const NEW_WEB_CATEGORIES = ["advanceFee"];
 const EMAIL_ONLY = ["secrecy", "familyEmergency", "benefitsAsk", "benefitsThreat",
-                    "virusClaim", "remoteAccessAsk", "windfall"];
+                    "virusClaim", "remoteAccessAsk", "removalFee", "windfall",
+                    "advanceFee", "giftCardAskTu"];
+// Claims, not requests. They describe a situation but ask for nothing, so they
+// may not unlock the spoofed-sender (+5) or Reply-To (+2) bonus on their own.
+const CLAIM_ONLY = ["virusClaim", "windfall", "secrecy", "familyEmergency", "benefitsThreat"];
 const webFailsBefore = fails;
 for (const [cat, def] of Object.entries(table)) {
   if (EMAIL_ONLY.includes(cat)) {
     if (def.emailOnly !== true) bad(cat + " is scored on web pages; it must be emailOnly");
+    if (CLAIM_ONLY.includes(cat) !== (def.claimOnly === true)) {
+      bad(cat + (def.claimOnly ? " is" : " is not") + " marked claimOnly; expected the opposite");
+    }
     continue;
   }
   if (def.emailOnly) bad(cat + " was scored on the web in 1.1.2 and is now email only");
-  if (NEW_WEB_CATEGORIES.includes(cat)) continue;
-  if (!(cat in WEB_COUNTS_1_1_2)) { bad("new web-scored category " + cat); continue; }
-  const added = WEB_ADDED[cat] || [];
-  for (const p of added) if (!def.phrases.includes(p)) bad(cat + ' lost the listed addition "' + p + '"');
-  if (def.phrases.length !== WEB_COUNTS_1_1_2[cat] + added.length) {
+  if (!(cat in WEB_COUNTS_1_1_2)) { bad("new web-scored category " + cat + ": new wording must be emailOnly"); continue; }
+  if (def.phrases.length !== WEB_COUNTS_1_1_2[cat]) {
     bad(cat + " has " + def.phrases.length + " phrases; 1.1.2 had " + WEB_COUNTS_1_1_2[cat] +
-      (added.length ? " plus " + added.length + " listed" : "") + ". A new web-scored phrase must pass the web gate and be listed");
+      ". New wording belongs in an email-only category");
   }
 }
 for (const cat of EMAIL_ONLY) if (!table[cat]) bad("missing email-only category " + cat);
@@ -462,7 +491,41 @@ for (const cat of EMAIL_ONLY) {
   }
 }
 if (fails === webFailsBefore) {
-  ok("web pages are scored with 1.1.2's phrases plus the listed additions only");
+  ok("web pages are scored with exactly 1.1.2's phrases; everything new is email-only");
+}
+
+// Real senders whose display name carries a brand. guardianFindSpoofedBrand
+// sees "Medicare" or "Microsoft" in a name sent from another domain and the
+// spoofed-sender rule adds 5 - which, with any claim-only category alone,
+// reached the full warning on a Humana Part D email, a UnitedHealthcare
+// premium reminder, a legal-aid note about SSA rules and a campus help desk.
+// 1.1.2 scored all four 0. A claim alone no longer unlocks the bonus, so each
+// may score its one claim category (at most 3) and never the +5.
+console.log("\nLegitimate senders with a brand in their name (1.1.2: 0; no spoof bonus)");
+function scoreEmailFrom(subject, body, name, email) {
+  return mail.guardianAnalyze({
+    title: subject, text: body, hostname: "",
+    hasPasswordField: false, hasEmailInput: false, suspiciousLinkHost: null,
+    spoofedBrand: mail.guardianFindSpoofedBrand(name, email), senderEmail: email,
+    replyToDomain: "", isEmail: true
+  });
+}
+const BRAND_SENDERS = [
+  ["Part D, Humana Medicare", "Humana Medicare", "noreply@humana.com", "Your Part D enrolment",
+   "Please verify your Medicare number and date of birth to finish your Part D enrolment. If your premium is not paid, your Medicare coverage will be suspended. Questions? 1-866-555-0188"],
+  ["premium, UHC Medicare", "UnitedHealthcare Medicare Solutions", "noreply@uhc.com", "Premium past due",
+   "Your premium is past due. If it is not paid, your Medicare coverage will be suspended. Call 1-800-555-0100."],
+  ["SSA reentry, legal aid", "Social Security Help - Legal Aid", "help@legalaid.org", "Benefits after release",
+   "If you are in jail or prison for more than 30 days, your Social Security benefits will be suspended. Call Social Security at 1-800-772-1213 to restart them."],
+  ["campus IT, Microsoft 365", "Microsoft 365 Support - Campus IT", "helpdesk@state.edu", "Virus removed",
+   "Our security system has detected a virus on your computer and removed it. No action needed."]
+];
+for (const [name, from, email, subject, body] of BRAND_SENDERS) {
+  if (!mail.guardianFindSpoofedBrand(from, email)) bad("the sender " + from + " no longer reads as a borrowed brand; this check proves nothing");
+  const r = scoreEmailFrom(subject, body, from, email);
+  row("sender", name, "", r.score, (r.score < 5 ? "no bonus" : "SPOOF BONUS") + "   [" + r.categories.join(", ") + "]");
+  if (r.score >= THRESHOLD) bad("a legitimate email from " + from + " gets the full warning (" + r.score + ")");
+  else if (r.score >= 5) bad("a claim alone unlocked the spoofed-sender bonus for " + from + " (" + r.score + ")");
 }
 
 // ---------------------------------------------------------------------------
